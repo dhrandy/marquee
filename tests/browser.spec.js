@@ -2283,7 +2283,7 @@ test("tab startup sync, empty states and shelf order stay independent", async ({
   await expect(page.locator("#nothing")).toBeHidden();
 });
 
-test("Home refreshes its active personal shelves without polling Discover", async ({ page }) => {
+test("Home refreshes its active personal shelves and Recently added without polling the rest of Discover", async ({ page }) => {
   await page.clock.install(); await login(page);
   await openSettings(page);
   for (const key of ["continueWatching", "nextUp"]) await page.locator(`[data-pref="${key}"]`).check();
@@ -2293,8 +2293,9 @@ test("Home refreshes its active personal shelves without polling Discover", asyn
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect(page.locator("#continueWatching-content .poster-card")).toHaveCount(3);
   await expect(page.locator("#nextUp-content .poster-card")).toHaveCount(2);
-  let recent = 0, personal = 0;
+  let recent = 0, inTheaters = 0, personal = 0;
   await page.route("**/api/recent", route => { recent++; route.fulfill({ json: { items: [] } }); });
+  await page.route("**/api/in-theaters", route => { inTheaters++; route.fulfill({ json: { items: [] } }); });
   for (const key of ["continueWatching", "nextUp"]) await page.route(`**/api/personal/${key}`, route => { personal++; route.fulfill({ json: { items: [] } }); });
   await view(page, "home"); await page.evaluate(() => document.activeElement.blur());
   // Fake timers advance before network reads resolve. Settle the page-entry
@@ -2308,7 +2309,9 @@ test("Home refreshes its active personal shelves without polling Discover", asyn
     const diagnostics = await page.evaluate(() => ({ page:dashboardPage,hidden:document.hidden,safe:safeShelfRefresh(),focus:document.activeElement?.tagName,busy:shelfRefreshBusy,now:Date.now(),interaction:shelfInteractionAt,loaded:{...shelfLastLoaded},prefs:[state.prefs.shelfRefreshMinutes,state.prefs.continueWatching,state.prefs.nextUp],timer:shelfTimer }));
     throw new Error(`Home refresh state: ${JSON.stringify(diagnostics)}; calls: ${personal}. ${error.message}`);
   }
-  expect(recent).toBe(0);
+  expect(inTheaters).toBe(0);
+  // Recently added polls on desktop Home so new titles can trigger a service-library rescan.
+  expect(recent).toBeGreaterThanOrEqual(1);
 });
 
 for (const width of [1440, 393, 280]) {
@@ -3015,14 +3018,15 @@ for (const width of [393,1440]) {
 }
 
 for (const width of [393,1440]) {
- test(`credited streamers replace shelf type only, search keeps Movie at ${width}px`,async({page})=>{
+ test(`shelf and search metadata keep the title type, with the service on the poster badge at ${width}px`,async({page})=>{
   await page.setViewportSize({width,height:1000});await login(page);
   await page.evaluate(()=>{
     const items=[{id:901,title:"Netflix credit",streamer:"Netflix"},{id:902,title:"Apple credit",streamer:"Apple"},{id:903,title:"Studio credit",streamer:null}].map(item=>({...item,mediaType:"movie",year:2026,contentRating:"R",poster:"north"}));
     document.querySelector("#popular-movies").innerHTML=items.map(result=>`<div class="ranked-poster">${resultCardHtml(result)}</div>`).join("");
     renderSearch(items);
   });
-  await expect(page.locator('#popular-movies .result-meta')).toHaveText(["Netflix · 2026 · R","Apple · 2026 · R","Movie · 2026 · R"]);
+  await expect(page.locator('#popular-movies .result-meta')).toHaveText(["Movie · 2026 · R","Movie · 2026 · R","Movie · 2026 · R"]);
+  await expect(page.locator('#popular-movies .streaming-caption')).toHaveCount(0);
   for(const row of await page.locator('#search-results .result-meta').all()) await expect(row).toContainText("Movie · 2026");
  });
 }
@@ -3250,7 +3254,7 @@ for (const width of [393,1440]) test(`requested by certification line uses reque
 for (const width of [393,1440]) test(`request filter hides Everyone for Seerr restricted accounts and recovers at ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:1000});let restricted=true;
  await page.route('**/api/seerr/requests*',route=>route.fulfill({json:{viewAllRequests:!restricted,requests:[{id:1,title:'Sample request',mediaType:'tv',requestedBy:'Alex Sample',status:2}]}}));
- await page.addInitScript(()=>localStorage.setItem('marquee:Demo viewer:preferences',JSON.stringify({search:true,requests:true,watchNext:false,personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false})));await login(page);await view(page,'home');await page.locator('#requests-section').scrollIntoViewIfNeeded();await expect(page.locator('#requests-filter')).toHaveValue('mine');await expect(page.locator('#requests-filter option[value="all"]')).toHaveCount(0);
+ await page.addInitScript(()=>localStorage.setItem('marquee:Demo viewer:preferences',JSON.stringify({search:true,requests:true,watchNext:false,personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,desktopSidebar:false})));await login(page);await view(page,'home');await page.locator('#requests-section').scrollIntoViewIfNeeded();await expect(page.locator('#requests-filter')).toHaveValue('mine');await expect(page.locator('#requests-filter option[value="all"]')).toHaveCount(0);
  await page.locator('#requests-section').screenshot({path:`${shots}/requests-restricted-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  restricted=false;await page.reload();await view(page,'home');await expect(page.locator('#requests-filter option[value="all"]')).toBeEnabled();await expect(page.locator('#requests-filter')).toHaveValue('all');
 });
@@ -3273,7 +3277,7 @@ for (const saved of [false,true]) test(`personal section defaults are enabled un
 test('empty next up, continue watching and watch next hide and return when refreshed with items',async({page})=>{
  let empty=true;
  for(const key of ['continueWatching','nextUp','watchNext'])await page.route(`**/api/personal/${key}`,route=>route.fulfill({json:{items:empty?[]:[{id:'sample',title:'Sample series',subtitle:'S1E2 · Sample episode',art:'north',detail:{}}]}}));
- await page.addInitScript(()=>localStorage.setItem('marquee:Demo viewer:preferences',JSON.stringify({continueWatching:true,nextUp:true,watchNext:true})));
+ await page.addInitScript(()=>localStorage.setItem('marquee:Demo viewer:preferences',JSON.stringify({continueWatching:true,nextUp:true,watchNext:true,desktopSidebar:false})));
  await login(page);await view(page,'home');for(const key of ['continueWatching','nextUp','watchNext'])await expect(page.locator(`#${key}-section`)).toBeHidden();
  empty=false;await page.reload();await view(page,'home');for(const key of ['continueWatching','nextUp','watchNext'])await expect(page.locator(`#${key}-section`)).toBeVisible();
  empty=true;await page.reload();await view(page,'home');for(const key of ['continueWatching','nextUp','watchNext'])await expect(page.locator(`#${key}-section`)).toBeHidden();
@@ -3282,7 +3286,7 @@ test('empty next up, continue watching and watch next hide and return when refre
 for(const width of [280,393,834,1440]) test(`library count cards at bottom of Jellyfin, hideable and selectable at ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:1000});
  await page.route('**/api/library-stats*',route=>{const selected=new URL(route.request().url()).searchParams.get('kidsLibrary') || 'kids';return route.fulfill({json:{libraries:[{id:'kids',name:'Kids Movies',type:'movies'},{id:'family',name:'Family Films',type:'movies'},{id:'kids-shows',name:'Kids Shows',type:'tvshows'}],kidsLibrary:selected,kidsShowsLibrary:'kids-shows',counts:{movies:selected==='kids'?1001:987,kidsMovies:selected==='kids'?167:181,tvShows:211,kidsShows:38,episodes:15834,kidsEpisodes:1422}}});});
- await page.addInitScript(()=>{const key='marquee:Demo viewer:preferences';if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({search:true,requests:true,watchNext:false,personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,libraryStats:true}));});
+ await page.addInitScript(()=>{const key='marquee:Demo viewer:preferences';if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({search:true,requests:true,watchNext:false,personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,libraryStats:true,desktopSidebar:false}));});
  await login(page);await view(page,'home');await expect(page.locator('#libraryStats-content article')).toHaveCount(6);await expect(page.locator('#libraryStats-content')).toContainText('15,834');await expect(page.locator('#libraryStats-section')).not.toContainText('catalog');await expect(page.locator('#dashboard main > section').last()).toHaveAttribute('id','libraryStats-section');
  await page.locator('#libraryStats-section').scrollIntoViewIfNeeded();await page.locator('#libraryStats-section').screenshot({path:`${shots}/library-counts-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await view(page,'discover');await expect(page.locator('#libraryStats-section')).toBeHidden();await view(page,'home');await openSettings(page);await page.locator('#kids-movies-library').selectOption('family');await expect(page.locator('#libraryStats-content')).toContainText('987');await page.locator('[data-pref="libraryStats"]').uncheck();await page.getByRole('button',{name:'Close settings'}).click();await expect(page.locator('#libraryStats-section')).toBeHidden();await page.reload();await view(page,'home');await expect(page.locator('#libraryStats-section')).toBeHidden();await openSettings(page);await page.locator('[data-pref="libraryStats"]').check();await expect(page.locator('#kids-movies-library')).toHaveValue('family');await page.getByRole('button',{name:'Close settings'}).click();await expect(page.locator('#libraryStats-section')).toBeVisible();
