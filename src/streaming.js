@@ -1,4 +1,5 @@
 import { upstream } from "./adapters.js";
+import { primaryTvNetwork } from "./model.js";
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -13,6 +14,28 @@ export function streamingKeys(query) {
     keys.every((key) => TITLE_KEY.test(key))
     ? [...new Set(keys)]
     : null;
+}
+
+// Stable family keys group subscription tiers and third-party channel sales.
+// The labels are catalog groupings, not a claim that one subscription includes another.
+const providerFamilies = [
+  [119, "Prime Video", /^(?:amazon )?prime video(?: with ads)?$/i],
+  [350, "Apple TV", /^apple tv(?:\s*\+| plus)?(?: amazon channel)?$/i],
+  [1899, "HBO Max", /^(?:hbo max|max)(?: with ads| amazon channel)?$/i],
+  [8, "Netflix", /^netflix(?: standard with ads| with ads)?$/i],
+  [337, "Disney+", /^disney(?:\s*\+| plus)(?: with ads)?$/i],
+  [15, "Hulu", /^hulu(?: with ads)?$/i],
+  [283, "Crunchyroll", /^crunchyroll(?: amazon channel)?$/i],
+  [
+    531,
+    "Paramount+",
+    /^paramount(?:\s*\+| plus)(?: essential| with showtime| apple tv channel| amazon channel| roku premium channel)?$/i,
+  ],
+];
+function providerFamily(item) {
+  const name = item.name.trim();
+  const known = providerFamilies.find(([, , matches]) => matches.test(name));
+  return known ? { id: known[0], name: known[1] } : { id: item.id, name };
 }
 
 // null means unknown (unsupported/malformed upstream response), [] means no US subscription providers were returned.
@@ -31,7 +54,8 @@ export function subscriptionProviders(rows, region = STREAMING_REGION) {
       item.name.length > 120
     )
       continue;
-    providers.set(item.id, { id: item.id, name: item.name.trim() });
+    const provider = providerFamily(item);
+    providers.set(provider.id, provider);
   }
   return providers.size || !entry.flatrate.length
     ? [...providers.values()]
@@ -80,12 +104,16 @@ export function createStreamingLookup({
             headers: { "X-Api-Key": apiKey },
           });
           return data?.id === Number(id)
-            ? subscriptionProviders(data.watchProviders, region)
+            ? {
+                providers: subscriptionProviders(data.watchProviders, region),
+                network: type === "tv" ? primaryTvNetwork(data) : null,
+              }
             : null;
         },
       });
     }).then((result) => {
-      entry.until = now() + (result === null ? MINUTE : DAY);
+      entry.until =
+        now() + (result?.providers == null && !result?.network ? MINUTE : DAY);
       return result;
     });
     cache.set(cacheKey, entry);

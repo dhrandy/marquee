@@ -71,6 +71,7 @@ test("dedupes in flight, bounds concurrency and caches errors only briefly", asy
       return {
         id: id === 3 ? 4 : id,
         watchProviders: [us],
+        networks: [{ name: "First Network" }, { name: "Other" }],
         privateOtherData: {},
       };
     },
@@ -82,18 +83,54 @@ test("dedupes in flight, bounds concurrency and caches errors only briefly", asy
   );
   assert.equal(calls, 4);
   assert.equal(peak, 2);
+  const providers = [{ id: 8, name: "Netflix" }];
   assert.deepEqual(result, [
-    [{ id: 8, name: "Netflix" }],
-    [{ id: 8, name: "Netflix" }],
-    [{ id: 8, name: "Netflix" }],
+    { providers, network: null },
+    { providers, network: null },
+    { providers, network: "First Network" },
     null,
     null,
   ]);
   assert.equal(await lookup.find("tv:2", config), null);
   t = 62000;
-  assert.deepEqual(await lookup.find("tv:2", config), [
-    { id: 8, name: "Netflix" },
-  ]);
+  assert.deepEqual(await lookup.find("tv:2", config), {
+    providers,
+    network: "First Network",
+  });
   await lookup.find("movie:1", config);
   assert.equal(calls, 5);
+});
+
+test("provider families consolidate real tiers and channel variants without counting titles twice", () => {
+  const names = [
+    "Amazon Prime Video with Ads",
+    "Amazon Prime Video",
+    "Apple TV Amazon Channel",
+    "Apple TV",
+    "HBO Max Amazon Channel",
+    "HBO Max",
+    "Netflix Standard with Ads",
+    "Netflix",
+    "Disney Plus",
+    "BritBox Amazon Channel",
+    "BritBox",
+  ];
+  const data = [
+    {
+      iso_3166_1: "US",
+      flatrate: names.map((name, index) => ({ id: 10000 + index, name })),
+    },
+  ];
+  assert.deepEqual(
+    subscriptionProviders(data).map((p) => p.name),
+    [
+      "Prime Video",
+      "Apple TV",
+      "HBO Max",
+      "Netflix",
+      "Disney+",
+      "BritBox Amazon Channel",
+      "BritBox",
+    ],
+  );
 });

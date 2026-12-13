@@ -1409,11 +1409,6 @@ main > #search-section .search-bar { max-width: 560px; }
 /* Personal shelf buttons must not inset the poster with generic button padding. */
 .personal-section .poster-link { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
 
-/* Use the same accent scrollbar in Firefox and Chromium, at every device width. */
-.poster-row, .popular-row { scrollbar-width: thin; scrollbar-color: var(--purple) var(--panel); }
-.poster-row::-webkit-scrollbar, .popular-row::-webkit-scrollbar { height: 8px; }
-.poster-row::-webkit-scrollbar-track, .popular-row::-webkit-scrollbar-track { background: var(--panel); border-radius: 8px; }
-.poster-row::-webkit-scrollbar-thumb, .popular-row::-webkit-scrollbar-thumb { background: var(--purple); border-radius: 8px; }
 
 /* A small request symbol leaves poster artwork and shelf text unobstructed. */
 .popular-row .result-card { position: relative; height: auto; }
@@ -1551,9 +1546,6 @@ main > section:not([hidden]), .personal-section:not([hidden]) { padding-bottom:1
  #dashboard[data-poster-size="small"] .poster-row, #dashboard[data-poster-size="small"] .popular-row { --shelf-card-width:30%; --shelf-card-min:0px; }
  #dashboard[data-poster-size="large"] .poster-row, #dashboard[data-poster-size="large"] .popular-row { --shelf-card-width:52%; --shelf-card-min:0px; }
 }
-.poster-row, .popular-row { scrollbar-width:auto; scrollbar-color:var(--purple) var(--panel); }
-.poster-row::-webkit-scrollbar, .popular-row::-webkit-scrollbar { height:12px; }
-.poster-row::-webkit-scrollbar-thumb, .popular-row::-webkit-scrollbar-thumb { background:var(--purple); border-radius:8px; min-width:44px; }
 @media(min-width:601px) {
  .episode-hero { min-height:0; padding-bottom:12px; }
  #episode-cast { margin-top:0; }
@@ -1748,16 +1740,40 @@ body { padding-top:var(--safe-top); }
   #watch-service-sidebar .watch-service-filters button { justify-content: space-between; width: 100%; min-height: 34px; }
   #watch-service-sidebar .watch-service-note { padding: 0 4px; }
 }
-#calendar-section { scroll-margin-top: 108px; }
 #sidebar-calendar { padding-top: 4px; }
 #sidebar-services:not([hidden]) + #sidebar-calendar:not([hidden]) { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 12px; }
 #watch-service-sidebar #sidebar-calendar-title { margin-bottom: 4px; }
 .sidebar-calendar-range, .sidebar-calendar-empty { color: var(--muted); font-size: 11px; padding: 0 4px; margin: 4px 0 8px; }
 .sidebar-calendar-day { border-top: 1px solid var(--line); padding: 5px 0; }
 .sidebar-calendar-day h3 { color: var(--purple); font-size: 11px; font-weight: 600; margin: 2px 4px 4px; }
-.sidebar-calendar-day button, #sidebar-calendar-full { display: block; width: 100%; text-align: left; font-size: 12px; line-height: 1.35; padding: 5px 4px; border: 1px solid transparent; background: transparent; }
-.sidebar-calendar-day button:hover, #sidebar-calendar-full:hover { border-color: var(--line); background: #b49aff13; }
+.sidebar-calendar-day button { display: block; width: 100%; text-align: left; font-size: 12px; line-height: 1.35; padding: 5px 4px; border: 1px solid transparent; background: transparent; }
+.sidebar-calendar-day button:hover { border-color: var(--line); background: #b49aff13; }
 .sidebar-calendar-day button span, .sidebar-calendar-day button small { display: block; overflow-wrap: anywhere; }
 .sidebar-calendar-day button small { color: var(--muted); font-size: 10px; margin-top: 2px; }
-#sidebar-calendar-full { color: var(--purple); border-top: 1px solid var(--line); border-radius: 0; }
+/* Original TV network, separate from streaming service captions. */
+.poster-network-badge { position: absolute; top: 5px; right: 5px; max-width: calc(100% - 42px); padding: 3px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid #ffffff48; border-radius: 5px; background: #171827ed; color: #f2ecff; font-size: 10px; font-weight: 650; line-height: 1.15; pointer-events: none; }
+.poster-network-slot { position: absolute; inset: 0; pointer-events: none; }
+.poster-art:has(.poster-status) .poster-network-badge, .result-card:has(.poster-request) .poster-network-badge, .poster-card:has(.watchlist-remove) .poster-network-badge { top: 37px; }
+.search-results .poster-network-slot { display: none; }
+/* Recent titles line up even when their captions wrap or metadata is absent. */
+#recent .recent-card .poster-link h3 { margin: 8px 0 4px; height: 2.7em; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#recent .recent-card time:not([hidden]) { display: block; margin: 0 0 3px; height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#recent .recent-card .recent-meta { height: 3em; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#recent .recent-card .recent-provider { height: 25px; }
+#recent .recent-card .recent-rating { height: 1.4em; }
+
+/* One palette and thickness for page, shelf, sidebar and dialog scrollbars. */
+:root, #dashboard *, dialog, dialog * { scrollbar-width: thin; scrollbar-color: var(--purple) var(--panel); }
+#library-services-section { scroll-margin-top: 108px; }
+.library-browse-open > section.personal-section, .library-browse-open > #requests-section, .library-browse-open > #libraryStats-section { display: none; }
+.library-service-grid:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fill,minmax(145px,1fr)); gap: 19px 15px; margin: 12px 0; }
+.library-service-grid .poster-link { display: block; text-align: left; width: 100%; padding: 0; border: 0; background: transparent; }
+.library-service-grid .poster-link h3 { min-height: 2.6em; line-height:1.3; overflow-wrap:anywhere; }
+#service-scan { width: 100%; min-height: 38px; }
+#library-services-section #service-scan { width: auto; }
+@media (max-width:600px) { .library-service-grid:not([hidden]) { grid-template-columns: repeat(auto-fill,minmax(105px,1fr)); gap: 14px 10px; } }
+#sidebar-calendar-full { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 8px 4px 3px; color: var(--purple); background: transparent; text-align: left; font-size: 12px; }
 #sidebar-calendar-full span { float: right; }
+#sidebar-calendar-full:hover { background: #b49aff13; }
+#calendar-return { margin-top: 8px; }
+.calendar-solo #libraryStats-section, .calendar-solo #nothing, .calendar-solo #search-section, .calendar-solo #watch-service-sidebar { display: none; }

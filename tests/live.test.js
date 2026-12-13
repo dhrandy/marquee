@@ -80,6 +80,14 @@ const service = http.createServer(async (req, res) => {
     }
     return res.end(JSON.stringify({ Items: [{ Id: `episode-${user}`, SeriesId: `series-${user}`, SeriesName: `Personal ${user}`, Name: "The next episode", Type: "Episode", ParentIndexNumber: 1, IndexNumber: 2, RunTimeTicks: 24000000000, UserData: { LastPlayedDate: new Date().toISOString(), PlaybackPositionTicks: 12000000000 }, ImageTags: { Primary: "tag" } }, { Id: "great-series", Name: "The Great", Type: "Series", UserData: {LastPlayedDate: new Date().toISOString()}, ProductionYear: 2020 }, { Id: "landman-series", Name: "Landman", Type: "Series", UserData: {LastPlayedDate: new Date().toISOString()}, ProductionYear: 2024 }, { Id: "personal-movie", Name: "A film", Type: "Movie", UserData: {LastPlayedDate: new Date().toISOString()}, ProductionYear: 2026 }, { Id: "broken-series", Name: "Unresolved show", Type: "Series", UserData: {LastPlayedDate: new Date().toISOString()}, ProductionYear: 2022 }, ...(url.pathname !== "/Shows/NextUp" ? [{Id:"great-episode",Type:"Episode",SeriesId:"great-series",SeriesName:"The Great",Name:"The Wedding",ParentIndexNumber:2,IndexNumber:4,RunTimeTicks:24000000000,UserData:{LastPlayedDate:new Date().toISOString(),PlaybackPositionTicks:12000000000}}, {Id:"great-season",Type:"Season",SeriesId:"great-series",Name:"Season 2",UserData:{LastPlayedDate:new Date().toISOString()}}] : [])] }));
   }
+  if (/^\/Users\/[^/]+\/Items$/.test(url.pathname) && url.searchParams.get("IncludeItemTypes") === "Movie,Series") {
+    const user = url.searchParams.get("UserId");
+    assert.equal(url.pathname, `/Users/${user}/Items`);
+    assert.ok(req.headers.authorization.includes(`token-${user}`));
+    const start = Number(url.searchParams.get("StartIndex"));
+    const rows = [{Id:`${user}-tv`,Name:"TV fixture",Type:"Series",ProviderIds:{Tmdb:"9003"}}, {Id:"virtual",Name:"Not available",Type:"Movie",LocationType:"Virtual"}];
+    return res.end(JSON.stringify({Items:start===0 ? rows : [{Id:`${user}-movie`,Name:"Movie fixture",Type:"Movie",ProviderIds:{Tmdb:"9001"}}],TotalRecordCount:3}));
+  }
   if (url.pathname === "/Items") {
     if(url.searchParams.get("Recursive")==="false") {
       const user=url.searchParams.get("UserId");assert.ok(req.headers.authorization?.includes(`token-${user}`));
@@ -443,7 +451,7 @@ const service = http.createServer(async (req, res) => {
   }
   if (["/api/v1/movie/9002","/api/v1/tv/9003"].includes(url.pathname)) {
     if (req.headers["x-api-user"]) assert.equal(req.headers["x-api-user"], "4");
-    return res.end(JSON.stringify({title:"Fallback Film",name:"Sample Show",status:"Returning Series",firstAirDate:"2025-02-17",originalLanguage:"en",relatedVideos:[{type:"Clip",site:"YouTube",key:"bQ5kbGTkYIY"}]}));
+    return res.end(JSON.stringify({title:"Fallback Film",name:"Sample Show",networks:[{name:" First Network "},{name:"First Network"},{name:"Other Network"}],status:"Returning Series",firstAirDate:"2025-02-17",originalLanguage:"en",relatedVideos:[{type:"Clip",site:"YouTube",key:"bQ5kbGTkYIY"}]}));
   }
   if (url.pathname === "/api/v1/movie/9001/ratingscombined") {
     assert.equal(req.headers["x-api-user"], "4");
@@ -1276,6 +1284,7 @@ try {
     assert.equal(movie.trailer, null);
     assert.deepEqual(movie.facts.scores,{critics:null,audience:null,imdb:null,tmdb:null});
     const tv=await get("tv/9003");
+    assert.equal(tv.network,"First Network");
     assert.deepEqual(tv.facts.scores,{critics:81,audience:72,imdb:null,tmdb:null});
     assert.deepEqual(tv.facts.releases,[{type:"First aired",date:"2025-02-17",region:null}]);
   });
@@ -1348,6 +1357,21 @@ try {
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "In theaters needs a TMDB API key in the server settings." });
   });
+  await test("library service browsing uses the signed-in viewer, honours pages and excludes virtual titles", async () => {
+    assert.equal((await fetch(`${base}/api/library-services`)).status,401);
+    const cookieFor = async user => (await signin(user)).headers.get("set-cookie");
+    const read = (cookie,start=0) => fetch(`${base}/api/library-services?start=${start}`,{headers:{Cookie:cookie}});
+    const alice = await cookieFor("alice"), bob = await cookieFor("bob");
+    const first = await (await read(alice)).json();
+    assert.deepEqual(first.items.map(({id,tmdbId})=>[id,tmdbId]),[["alice-tv",9003]]);
+    assert.equal(first.next,2);
+    const next = await (await read(alice,first.next)).json();
+    assert.deepEqual(next.items.map(x=>x.id),["alice-movie"]);
+    assert.equal(next.next,null);
+    assert.deepEqual((await (await read(bob)).json()).items.map(x=>x.id),["bob-tv"]);
+    assert.equal((await read(alice,-1)).status,400);
+  });
+
   await test("streaming API requires sign-in and returns only bounded subscription metadata", async () => {
     assert.equal((await fetch(`${base}/api/streaming?titles=movie:9001`)).status,401);
     const cookie = (await signin("alice")).headers.get("set-cookie");
@@ -1355,7 +1379,7 @@ try {
     assert.equal((await get("titles=person:7")).status,400);
     const before = calls.filter(c=>c.path === "/api/v1/movie/9001").length;
     const body = await (await get("titles=movie:9001,movie:9001,tv:9003&library=stream-fixture,series-alice")).json();
-    assert.deepEqual(body, {region:"US",titles:{"movie:9001":[{id:8,name:"Netflix"}],"tv:9003":null,"library:stream-fixture":[{id:8,name:"Netflix"}],"library:series-alice":null}});
+    assert.deepEqual(body, {region:"US",titles:{"movie:9001":[{id:8,name:"Netflix"}],"tv:9003":null,"library:stream-fixture":[{id:8,name:"Netflix"}],"library:series-alice":null},networks:{}});
     await get("titles=movie:9001");
     const bob = (await signin("bob")).headers.get("set-cookie");
     const denied = await (await fetch(`${base}/api/streaming?library=stream-fixture`, { headers: { Cookie:bob } })).json();

@@ -629,7 +629,25 @@ app.get("/api/streaming", requireUser, async (req, res) => {
   const requests = [...keys.map(key => [key, key]), ...[...new Set(library)].map(id => [`library:${id}`, resolved.get(id)])];
   // Return only public subscription metadata, not Seerr request or Jellyfin library data.
   const entries = await Promise.all(requests.map(async ([label, key]) => [label, demo || !key ? null : await streamingLookup.find(key, config)]));
-  res.json({ region: STREAMING_REGION, titles: Object.fromEntries(entries) });
+  res.json({ region: STREAMING_REGION, titles: Object.fromEntries(entries.map(([label, data]) => [label, data?.providers ?? null])), networks: Object.fromEntries(entries.flatMap(([label, data]) => data?.network ? [[label, data.network]] : [])) });
+});
+app.get("/api/library-services", requireUser, async (req, res) => {
+  const start = req.query.start === undefined ? 0 : Number(req.query.start);
+  const limit = 200;
+  if (!Number.isSafeInteger(start) || start < 0 || start > 100000) return res.status(400).json({ error: "Invalid library page." });
+  try {
+    const params = new URLSearchParams({ UserId:req.user.id, Recursive:"true", IncludeItemTypes:"Movie,Series", ExcludeLocationTypes:"Virtual", IsMissing:"false", IsPlaceHolder:"false", Fields:"ProviderIds", EnableTotalRecordCount:"true", SortBy:"SortName", SortOrder:"Ascending", StartIndex:String(start), Limit:String(limit) });
+    const data = demo ? { Items: titles.map(item => ({Id:item.id,Name:item.title,Type:item.type === "tv" ? "Series" : "Movie",ProductionYear:2026,art:item.art})).slice(start,start+limit), TotalRecordCount:titles.length } : await upstream(process.env.JELLYFIN_URL, `/Users/${encodeURIComponent(req.user.id)}/Items?${params}`, { headers:jellyfinHeaders(req.user.token,req.user.deviceId) });
+    if (!Array.isArray(data.Items) || data.Items.length > limit) throw new Error("Unexpected library response.");
+    const items = data.Items.filter(item => ["Movie","Series"].includes(item.Type) && !item.IsMissing && !item.IsPlaceHolder && item.LocationType !== "Virtual" && /^[A-Za-z0-9-]{1,100}$/.test(item.Id)).map(item => {
+      const tmdb = Number(item.ProviderIds?.Tmdb), imageTag = item.ImageTags?.Primary || null;
+      allowImage(req.user.state,item.Id,imageTag);
+      return { id:item.Id, title:item.Name, type:item.Type === "Movie" ? "movie" : "tv", year:String(item.ProductionYear || ""), tmdbId:Number.isSafeInteger(tmdb) && tmdb > 0 && tmdb < 1e9 ? tmdb : null, image:Boolean(imageTag), imageTag, art:demo ? item.art : "placeholder", link:demo ? null : jellyfinLink(item.Id) };
+    });
+    const next = start + data.Items.length;
+    const more = data.Items.length > 0 && (Number.isSafeInteger(data.TotalRecordCount) ? next < data.TotalRecordCount : data.Items.length === limit);
+    res.json({ items, next: more ? next : null });
+  } catch { res.status(502).json({ error: "Jellyfin library could not be loaded." }); }
 });
 app.get("/api/watch-later", requireUser, async (req, res) => {
   const items = (savedSettings.watchLaterByUser?.[personalKey(req.user)] || []).filter(item => item.libraryId).map(item => ({ ...item, key: `library:${item.type}:${item.libraryId}` }));

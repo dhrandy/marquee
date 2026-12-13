@@ -60,7 +60,7 @@
       <main>
         <aside id="watch-service-sidebar" aria-label="Desktop sidebar" hidden>
           <div id="watch-service-sidebar-inner">
-            <section id="sidebar-services" aria-label="Watchlist services" hidden><h2>Watchlist services</h2></section>
+            <section id="sidebar-services" aria-label="Jellyfin services" hidden><h2>Jellyfin services</h2></section>
             <section id="sidebar-calendar" aria-labelledby="sidebar-calendar-title" hidden>
               <h2 id="sidebar-calendar-title">Episode calendar</h2>
               <div id="sidebar-calendar-events"></div>
@@ -69,6 +69,16 @@
           </div>
         </aside>
         <p id="global-error" role="alert" hidden></p>
+        <section id="library-services-section" hidden>
+          <div class="section-heading"><h2>Browse by service</h2><button type="button" id="services-return" hidden>Back to shelves</button></div>
+          <div id="library-services-tools">
+            <button type="button" id="service-scan">Scan Jellyfin library</button>
+            <div id="library-service-filters" class="watch-service-filters" role="group" aria-label="Filter Jellyfin titles by service"></div>
+            <p id="library-service-note" class="watch-service-note" aria-live="polite"></p>
+          </div>
+          <div id="library-service-results" hidden class="library-service-grid"></div>
+          <button type="button" id="service-next" hidden>Show more titles</button>
+        </section>
         <section id="search-section">
           <div class="section-heading">
             <div><h2>Search and request</h2></div>
@@ -95,7 +105,7 @@
         </section>
         <section id="calendar-section">
           <div class="section-heading calendar-heading">
-            <div><h2>Release calendar</h2></div>
+            <div><h2 id="release-calendar-heading" tabindex="-1">Release calendar</h2><button id="calendar-return" type="button" hidden>Back to shelves</button></div>
             <div id="legend" class="legend">
               <span class="cinema">● In cinemas</span><span class="available">● Available</span><span class="missing">● Missing</span>
               <span class="premiere">● Premiere</span><span class="upcoming">● Upcoming</span><span class="unreleased">○ Unreleased</span>

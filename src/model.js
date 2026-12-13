@@ -295,6 +295,12 @@ export function streamerCredit(data, type) {
   return brands.size === 1 ? [...brands][0] : null;
 }
 
+// TMDB lists TV network credits but does not date or rank them. Keep its first
+// named credit as a display fallback, without claiming it carried the premiere.
+export function primaryTvNetwork(data) {
+  return uniqueCreditNames(Array.isArray(data?.networks) ? data.networks.map(item => item?.name) : [], 1);
+}
+
 // Trim and dedupe before applying display limits, preserving the first spelling/order.
 export function uniqueCreditNames(values, limit = 3) {
   const seen = new Set(), names = [];
