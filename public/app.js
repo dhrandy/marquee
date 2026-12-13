@@ -1175,13 +1175,16 @@ function showTrailerSearchLink() {
   box.hidden = false;
 }
 function setDetailStreaming(event) {
-  const key = event.streamingKey || streamingTitleKey({tmdbId:event.mediaId,mediaType:event.mediaType});
+  const key = streamingTitleKey({tmdbId:event.mediaId,mediaType:event.mediaType}) || event.streamingKey;
   const cached = streamingEntry(key);
+  const type = event.mediaType;
   const providers = event.streamingProviders ?? cached?.providers;
-  $("#episode-service-badge").innerHTML = posterServiceBadge({providers, network:event.mediaType === "tv" ? event.network || cached?.network : null});
-  if (!key || providers !== undefined || state.demo || event.streamingPending) return;
+  const network = event.originalNetwork ?? cached?.network;
+  $("#episode-service-badge").innerHTML = posterServiceBadge(type, {providers, network});
+  const known = type === "tv" ? network !== undefined : providers !== undefined;
+  if (!key || known || cached?.providers !== undefined || state.demo || event.streamingPending === key) return;
   const generation = accountGeneration;
-  event.streamingPending = true;
+  event.streamingPending = key;
   const done = cached?.done || fetchStreaming([key],generation);
   Promise.resolve(done).then(() => {
     if (generation === accountGeneration && currentDetail === event && $("#episode-detail").open) setDetailStreaming(event);
@@ -2319,18 +2322,26 @@ function posterStreamingKey(item, library) {
   // Recent/continue-watching can represent episodes. Resolve through the series
   // library ID instead of accidentally treating an episode TMDB ID as a show.
   const title = library && ["episode", "season"].includes(item.watchedScope) ? null : streamingTitleKey(item);
-  return title || (library && /^[A-Za-z0-9-]{1,100}$/.test(item.id || "") ? `library:${item.id}` : null);
+  const id = item.libraryId || item.id;
+  return title || (library && /^[A-Za-z0-9-]{1,100}$/.test(id || "") ? `library:${id}` : null);
 }
-function posterServiceBadge(entry, preferred) {
+function posterMediaType(item) {
+  const type = item.detail?.mediaType || item.mediaType || item.type;
+  if (type === "tv" || type === "movie") return type;
+  if (item.watchedScope === "movie") return "movie";
+  return ["series", "season", "episode"].includes(item.watchedScope) ? "tv" : "";
+}
+function posterServiceBadge(type, entry, preferred) {
+  if (type !== "tv" && type !== "movie") return "";
   const providers = entry?.providers;
-  const title = providers?.find(provider => provider.id === preferred)?.name || providers?.[0]?.name || entry?.network;
+  const title = type === "tv" ? entry?.network : providers?.find(provider => provider.id === preferred)?.name || providers?.[0]?.name;
   if (typeof title !== "string" || !title.trim()) return "";
-  const label = providers?.length ? `US subscriptions (JustWatch): ${providers.map(provider=>provider.name).join(", ")}` : `Network: ${title}`;
+  const label = type === "tv" ? `Original outlet: ${title}` : `US subscriptions (JustWatch): ${providers.map(provider=>provider.name).join(", ")}`;
   return `<span class="poster-network-badge" title="${escape(label)}">${escape(title)}</span>`;
 }
 function posterServiceSlot(item, library = false) {
-  const key = posterStreamingKey(item, library);
-  return key ? `<div class="poster-network-slot" data-streaming-key="${key}">${posterServiceBadge(streamingEntry(key))}</div>` : "";
+  const key = posterStreamingKey(item, library), type = posterMediaType(item);
+  return key ? `<div class="poster-network-slot" data-streaming-key="${key}" data-streaming-type="${escape(type)}">${posterServiceBadge(type, streamingEntry(key))}</div>` : "";
 }
 const pendingPosterSlots = new Set();
 let posterTimer = null, posterLoading = false;
@@ -2354,7 +2365,7 @@ function fillPosterSlots() {
     if (!slot.isConnected) { pendingPosterSlots.delete(slot); continue; }
     const entry = streamingEntry(slot.dataset.streamingKey);
     if (entry?.providers === undefined) continue;
-    slot.innerHTML = posterServiceBadge(entry);
+    slot.innerHTML = posterServiceBadge(slot.dataset.streamingType, entry);
     pendingPosterSlots.delete(slot);
   }
   if (posterTimer || posterLoading || !pendingPosterSlots.size) return;
@@ -2370,7 +2381,7 @@ function fillPosterSlots() {
 function serviceBrowseCard(item) {
   const image = item.image ? jellyfinImageUrl(item.id,item.imageTag) : `/art/${item.art || "placeholder"}.svg`;
   const metadata = [item.type === "tv" ? "TV" : "Movie", item.year].filter(Boolean).join(" · ");
-  return `<article class="poster-card" data-card-key="${escape(item.id)}"><button type="button" class="poster-link" data-service-title="${escape(item.id)}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceBadge(item, libraryService)}</div><h3>${escape(item.title)}</h3></button><p>${escape(metadata)}</p></article>`;
+  return `<article class="poster-card" data-card-key="${escape(item.id)}"><button type="button" class="poster-link" data-service-title="${escape(item.id)}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceBadge(item.type, item, libraryService)}</div><h3>${escape(item.title)}</h3></button><p>${escape(metadata)}</p></article>`;
 }
 function renderLibraryServices() {
   const filters = $("#library-service-filters"), note = $("#library-service-note"), results = $("#library-service-results");
@@ -2495,13 +2506,13 @@ $("#library-service-results").addEventListener("click", event => {
   const button = event.target.closest("[data-service-title]");
   const item = button && libraryItemsById.get(button.dataset.serviceTitle);
   if (!item) return;
-  showDetail({ title:item.title, year:item.year, mediaType:item.type, network:item.network, streamingProviders:item.providers, poster:item.image ? jellyfinImageUrl(item.id,item.imageTag) : `/art/${item.art || "placeholder"}.svg`, playLink:item.link, availability:5, factsUrl:`/api/library/${encodeURIComponent(item.id)}/facts` });
+  showDetail({ title:item.title, year:item.year, mediaType:item.type, originalNetwork:item.network, streamingProviders:item.providers, poster:item.image ? jellyfinImageUrl(item.id,item.imageTag) : `/art/${item.art || "placeholder"}.svg`, playLink:item.link, availability:5, factsUrl:`/api/library/${encodeURIComponent(item.id)}/facts` });
 });
 function renderPersonalShelf(key, items) {
   if (key === "watchLater") {
     updateShelfHtml($("#watchLater-content"), items.length ? items.map((item,index)=>{
       const image = item.image ? jellyfinImageUrl(item.libraryId,item.imageTag) : item.poster ? `/api/seerr/image?path=${encodeURIComponent(item.poster)}` : `/art/${item.art || "placeholder"}.svg`;
-      return `<article class="poster-card watch-later-card" data-card-key="${escape(item.key)}"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceSlot(item)}</div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type === "movie" ? "Movie" : "TV",item.year].filter(Boolean).join(" · "))}</p></article>`;
+      return `<article class="poster-card watch-later-card" data-card-key="${escape(item.key)}"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceSlot(item, true)}</div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type === "movie" ? "Movie" : "TV",item.year].filter(Boolean).join(" · "))}</p></article>`;
     }).join("") : '<p class="empty">Star a movie or show on Jellyfin to save it for later. Separate from Jellyfin Favorites.</p>');
     observeStreaming($("#watchLater-content"));
     fixBrokenPosters();
@@ -2530,7 +2541,7 @@ $("#episode-save").addEventListener("click", async () => {
 });
 $("#dashboard main").addEventListener("click", async event => {
   const savedTitle = event.target.closest('[data-watch-later-index]');
-  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,streamingKey:streamingTitleKey(item),streamingProviders:streamingEntry(streamingTitleKey(item))?.providers,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
+  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,streamingKey:posterStreamingKey(item, true),streamingProviders:streamingEntry(posterStreamingKey(item, true))?.providers,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
   const filter = event.target.closest("[data-watch-next-filter]");
   if (filter) {
     const key = filter.dataset.watchNextFilter, modes = watchNextModes[key];

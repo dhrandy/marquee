@@ -3728,7 +3728,7 @@ test('Jellyfin library service filters include unstarred titles on desktop and s
   await page.screenshot({ path:`${shots}/marquee-beta21-shelves-1440.png`, animations:'disabled' });
 });
 
-test('Catalog and Jellyfin posters use one provider badge and no caption duplicate', async ({ page }) => {
+test('Catalog and Jellyfin posters use one original TV outlet badge and no caption duplicate', async ({ page }) => {
   await page.setViewportSize({ width:360, height:570 });
   await page.route('**/api/streaming?*', route => {
     const params = new URL(route.request().url()).searchParams;
@@ -3744,17 +3744,17 @@ test('Catalog and Jellyfin posters use one provider badge and no caption duplica
   const result = page.locator('#search-results .result-card').first();
   await result.scrollIntoViewIfNeeded();
   const badge = result.locator('.poster-art .poster-network-badge');
-  await expect(badge).toHaveText('Netflix');
+  await expect(badge).toHaveText('CBS');
   await expect(result.locator('.streaming-caption')).toHaveCount(0);
   await expect(result.getByRole('button',{name:'Request', exact:true})).toBeVisible();
   await expect(page.locator('#search-results .result-card').nth(1).locator('.streaming-caption')).toHaveCount(0);
   await page.evaluate(() => { state.recentItems = [{ ...state.recentItems.find(item=>item.id==='2'), title:'North of Nowhere',poster:'north',watchedScope:'season' }]; renderRecent(state.recentItems); });
   await page.locator('#recent .poster-card').first().scrollIntoViewIfNeeded();
   await expect(page.locator('#recent .streaming-caption')).toHaveCount(0);
-  await expect(page.locator('#recent .poster-network-badge')).toHaveText('Netflix');
+  await expect(page.locator('#recent .poster-network-badge')).toHaveText('CBS');
   await page.locator('#recent [data-recent-index]').click();
-  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Netflix');
-  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveAttribute('title', 'US subscriptions (JustWatch): Netflix, Hulu');
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('CBS');
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveAttribute('title', 'Original outlet: CBS');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -3826,7 +3826,7 @@ test('Recently added lines up long titles, short titles and missing captions', a
       const tops = await page.locator(`#recent .recent-card ${selector}`).evaluateAll(nodes=>nodes.map(node=>Math.round(node.getBoundingClientRect().top)));
       expect(new Set(tops).size).toBe(1);
     }
-    await expect(page.locator('#recent .poster-network-badge').first()).toHaveText('Netflix');
+    await expect(page.locator('#recent .poster-network-badge').first()).toHaveText('CBS');
     await expect(page.locator('#recent article').nth(2).locator('.poster-network-badge')).toHaveText('Netflix');
     await expect(page.locator('#recent .streaming-caption')).toHaveCount(0);
     await page.locator('#recent-section').screenshot({path:`${shots}/marquee-beta21-recent-${width}.png`,animations:'disabled',style:'#dashboard .masthead, #dashboard #page-nav { position: static !important; }'});
@@ -3897,20 +3897,20 @@ for (const width of [360,1440]) test(`one poster badge across shelves, rows and 
       renderPersonalShelf(kind,[item]);
       selectors.push(`#${kind}-content`);
     }
-    document.querySelector('#library-service-results').innerHTML=serviceBrowseCard({...card,providers:[provider]});
+    document.querySelector('#library-service-results').innerHTML=serviceBrowseCard({...card,providers:[provider],network:"Other TV Network"});
     selectors.push('#recent','#requests','#watchLater-content','#library-service-results');
-    return Object.fromEntries(selectors.map(selector=>{const root=document.querySelector(selector);return [selector,[root.querySelectorAll('.poster-art .poster-network-badge').length,root.querySelectorAll('.streaming-caption').length]];}));
+    return Object.fromEntries(selectors.map(selector=>{const root=document.querySelector(selector);return [selector,[root.querySelectorAll('.poster-art .poster-network-badge').length,root.querySelectorAll('.streaming-caption').length,root.querySelector('.poster-network-badge')?.textContent]];}));
   });
-  for (const [surface,counts] of Object.entries(evidence)) expect(counts,surface).toEqual([1,0]);
+  for (const [surface,counts] of Object.entries(evidence)) expect(counts,surface).toEqual([1,0,["#inTheaters-content","#topUnwatched-content"].includes(surface) ? "Netflix" : "Other TV Network"]);
   const calendar = page.locator('#calendar .entry').first();
   await expect(calendar.locator('.poster-art,.poster-network-badge,.streaming-caption')).toHaveCount(0);
   await page.evaluate(()=>{showDetail({title:'Sample film',mediaType:'movie',mediaId:124,poster:'/art/signal.svg'});});
   await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Netflix');
   await page.getByRole('button',{name:'Close episode details'}).click();
   await page.evaluate(()=>{showDetail({title:'Sample series',mediaType:'tv',mediaId:123,network:'Other TV Network',poster:'/art/north.svg'});});
-  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Apple TV');
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Other TV Network');
   await expect(page.locator('#episode-network')).toHaveText('Network · Other TV Network');
-  await page.locator('#episode-detail').screenshot({path:`${shots}/marquee-beta21-detail-${width}.png`,animations:'disabled'});
+  await page.locator('#episode-detail').screenshot({path:`${shots}/marquee-beta23-detail-${width}.png`,animations:'disabled'});
 });
 
 test('Jellyfin services show top fifteen plus All titles and expand without resetting the selected filter', async ({page}) => {
@@ -3947,4 +3947,65 @@ test('service filter chips stay off phone-width and touch layouts', async ({page
   await expect(page.locator('#library-service-filters')).toBeHidden();
   await expect(page.locator('#library-service-expand')).toBeHidden();
   await expect(page.locator('#library-services-section')).toBeHidden();
+});
+
+for (const width of [360,1440]) test(`premiere outlets are independent of Jellyfin availability at ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:850});
+  await login(page);
+  const series = [
+    ['marshals','Marshals','Season 1 · Episode 5: Lost Girls','CBS','fuboTV'],
+    ['ghosts-us','Ghosts (US)','Season 6 · Episode 3: Died Hard, A Ghosts Christmas (Part 1)','CBS','fuboTV'],
+    ['cops','Cops','Season 38 · Episode 16: Breakfast Gram','Fox','fuboTV'],
+    ['monster','Monster (2022)','Season 3 · Episode 4: Green','Netflix','Crunchyroll'],
+    ['unknown','Unknown premiere','Season 1 · Episode 2',null,'fuboTV'],
+  ];
+  const makeResponses = rows => Object.fromEntries(rows.map(([id,,,outlet,provider])=>[`library:${id}`,{outlet,provider}]));
+  const responses = makeResponses(series);
+  const requested = [];
+  await page.route('**/api/streaming?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const ids = (params.get('library') || '').split(',').filter(Boolean);
+    requested.push(...ids);
+    const keys = ids.map(id=>`library:${id}`).filter(key=>responses[key]);
+    const titles = Object.fromEntries(keys.map(key=>[key,[{id:responses[key].provider === 'Crunchyroll' ? 283 : 257,name:responses[key].provider}]]));
+    const networks = Object.fromEntries(keys.filter(key=>responses[key].outlet).map(key=>[key,responses[key].outlet]));
+    return route.fulfill({json:{region:'US',titles,networks}});
+  });
+  await page.route('**/api/image/**', route => route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#292947"/></svg>'}));
+  await page.evaluate(rows => {
+    state.demo = false;
+    state.recentItems = rows.map(([id,title,subtitle],i)=>({id,tmdbId:900+i,title,subtitle,type:'tv',watchedScope:'season',image:true,detail:{mediaType:'tv',network:'Unverified episode credit'}}));
+    renderRecent(state.recentItems);
+  },series);
+  const cards = page.locator('#recent .poster-card');
+  for (const [i,[id,,,outlet]] of series.entries()) {
+    const card = cards.nth(i);
+    await card.scrollIntoViewIfNeeded();
+    await expect.poll(()=>requested.includes(id)).toBe(true);
+    if (outlet) await expect(card.locator('.poster-network-badge')).toHaveText(outlet);
+    await expect(card.locator('.recent-meta')).toContainText('Season');
+    await expect(card.locator('.recent-meta')).not.toContainText('Movie');
+  }
+  expect(await cards.locator('[data-streaming-key]').evaluateAll(slots=>slots.map(slot=>slot.dataset.streamingKey))).toEqual(series.map(([id])=>`library:${id}`));
+  await expect(cards.locator('.poster-network-badge')).toHaveText(['CBS','CBS','Fox','Netflix']);
+  await expect(cards.nth(4).locator('.poster-network-badge')).toHaveCount(0);
+  for (const card of (await cards.all()).slice(0,4)) {
+    const art = await card.locator('.poster-art').boundingBox();
+    const badge = await card.locator('.poster-network-badge').boundingBox();
+    expect(Math.abs(art.x + art.width - (badge.x + badge.width) - 5)).toBeLessThan(2);
+    expect(badge.y - art.y).toBeLessThan(40);
+  }
+  await page.locator("#recent").evaluate(el=>{el.scrollLeft=0;});
+  await page.locator('#recent-section').screenshot({path:`${shots}/marquee-beta23-original-${width}.png`,animations:'disabled',style:'#dashboard .masthead, #dashboard #page-nav { position: static !important; }'});
+  if (width === 360) {
+    await cards.nth(3).scrollIntoViewIfNeeded();
+    await page.locator('#recent-section').screenshot({path:`${shots}/marquee-beta23-original-phone-later.png`,animations:'disabled'});
+  }
+  for (const [i,outlet] of [[2,'Fox'],[3,'Netflix']]) {
+    await cards.nth(i).getByRole('button',{name:/Details for/}).click();
+    await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText(outlet);
+    await page.getByRole('button',{name:'Close episode details'}).click();
+  }
+  await page.evaluate(() => showDetail({title:'Unknown premiere',mediaType:'tv',streamingKey:'library:unknown',network:'Unconfirmed metadata credit',poster:'/art/coast.svg'}));
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveCount(0);
 });

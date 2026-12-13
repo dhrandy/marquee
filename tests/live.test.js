@@ -104,7 +104,8 @@ const service = http.createServer(async (req, res) => {
       res.writeHead(403);
       return res.end("{}");
     }
-    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").filter(Id=>Id!=="stream-fixture" || user==="alice").map(Id=>({Id,Type:Id==="stream-fixture"?"Movie":"Series",...(Id==="stream-fixture"?{ProviderIds:{Tmdb:"9001"}}:{}),...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
+    const outletFixtureIds = { "cops-parent": "3670", "monster-parent": "342072" };
+    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").filter(Id=>user==="alice" || (Id!=="stream-fixture" && !Object.hasOwn(outletFixtureIds,Id))).map(Id=>({Id,Type:Id==="stream-fixture"?"Movie":"Series",...(Id==="stream-fixture"?{ProviderIds:{Tmdb:"9001"}}:Object.hasOwn(outletFixtureIds,Id)?{ProviderIds:{Tmdb:outletFixtureIds[Id]}}:{}),...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
     if (url.searchParams.get("SortBy") === "PremiereDate,SortName") {
       assert.equal(url.searchParams.get("IncludeItemTypes"),"Movie");assert.equal(url.searchParams.get("IsPlayed"),"false");assert.equal(url.searchParams.get("MinCommunityRating"),"7");assert.equal(url.searchParams.get("SortOrder"),"Descending");
       const movie=(n,extra={})=>({Id:`top-${user}-${n}`,Name:`Top ${n}`,Type:"Movie",CommunityRating:8,UserData:{Played:false},...extra});
@@ -457,6 +458,11 @@ const service = http.createServer(async (req, res) => {
     assert.equal(req.headers["x-api-user"], "4");
     assert.equal(req.headers["x-api-key"], "seerr-mock");
     return res.end(JSON.stringify({rt:{criticsScore:90,audienceScore:97},imdb:{criticsScore:8}}));
+  }
+  if (["/api/v1/tv/3670", "/api/v1/tv/342072"].includes(url.pathname)) {
+    const id = Number(url.pathname.split("/").at(-1));
+    const provider = id === 3670 ? {id:257,name:"fuboTV"} : {id:283,name:"Crunchyroll"};
+    return res.end(JSON.stringify({id,networks:[{name:id === 3670 ? "Fox Nation" : "Crunchyroll"}],watchProviders:[{iso_3166_1:"US",flatrate:[provider]}]}));
   }
   if (url.pathname === "/api/v1/movie/9001") {
     assert.ok(!req.headers["x-api-user"] || ["4","5"].includes(req.headers["x-api-user"]));
@@ -1385,6 +1391,13 @@ try {
     const denied = await (await fetch(`${base}/api/streaming?library=stream-fixture`, { headers: { Cookie:bob } })).json();
     assert.deepEqual(denied.titles, {"library:stream-fixture":null});
     assert.equal(calls.filter(c=>c.path === "/api/v1/movie/9001").length,before+1);
+  });
+
+  await test("series lookup yields original outlets separately from current providers", async () => {
+    const cookie = (await signin("alice")).headers.get("set-cookie");
+    const result = await fetch(`${base}/api/streaming?library=cops-parent,monster-parent`, {headers:{Cookie:cookie}});
+    assert.equal(result.status,200);
+    assert.deepEqual(await result.json(),{region:"US",titles:{"library:cops-parent":[{id:257,name:"fuboTV"}],"library:monster-parent":[{id:283,name:"Crunchyroll"}]},networks:{"library:cops-parent":"Fox","library:monster-parent":"Netflix"}});
   });
 
   await test("personal shelves, watchlist and synced display preferences stay account scoped", async () => {

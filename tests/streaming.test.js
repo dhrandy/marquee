@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  originalTvOutlet,
   streamingKeys,
   subscriptionProviders,
   createStreamingLookup,
@@ -71,7 +72,7 @@ test("dedupes in flight, bounds concurrency and caches errors only briefly", asy
       return {
         id: id === 3 ? 4 : id,
         watchProviders: [us],
-        networks: [{ name: "First Network" }, { name: "Other" }],
+        networks: [{ name: "First Network" }],
         privateOtherData: {},
       };
     },
@@ -139,4 +140,60 @@ test("provider families consolidate real tiers and channel variants without coun
       "BritBox",
     ],
   );
+});
+
+test("original TV outlets are independent of provider availability and network order", () => {
+  for (const [id, name] of [
+    [290856, "CBS"],
+    [126027, "CBS"],
+    [3670, "Fox"],
+    [342072, "Netflix"],
+    [286801, "Netflix"],
+  ]) {
+    assert.equal(
+      originalTvOutlet({ id, networks: [{ name: "Later Network" }, { name }] }),
+      name,
+    );
+  }
+  assert.equal(
+    originalTvOutlet({ networks: [{ name: " CBS " }, { name: "cbs" }] }),
+    "CBS",
+  );
+  assert.equal(
+    originalTvOutlet({
+      networks: [{ name: "Later Network" }, { name: "Earlier Network" }],
+    }),
+    null,
+  );
+  assert.equal(
+    originalTvOutlet({ networks: [{ name: "Only known" }, {}] }),
+    null,
+  );
+  assert.equal(originalTvOutlet({ watchProviders: [us] }), null);
+});
+
+test("Cops and Monster series identity beats a later sole network while availability stays intact", async () => {
+  const lookup = createStreamingLookup({
+    read: async (_base, path) => {
+      const id = Number(path.split("/").at(-1));
+      const [name, provider] =
+        id === 3670
+          ? ["Fox Nation", { id: 257, name: "fuboTV" }]
+          : ["Crunchyroll", { id: 283, name: "Crunchyroll" }];
+      return {
+        id,
+        networks: [{ name }],
+        watchProviders: [{ iso_3166_1: "US", flatrate: [provider] }],
+      };
+    },
+  });
+  const config = { base: "https://example.invalid", apiKey: "test" };
+  assert.deepEqual(await lookup.find("tv:3670", config), {
+    network: "Fox",
+    providers: [{ id: 257, name: "fuboTV" }],
+  });
+  assert.deepEqual(await lookup.find("tv:342072", config), {
+    network: "Netflix",
+    providers: [{ id: 283, name: "Crunchyroll" }],
+  });
 });

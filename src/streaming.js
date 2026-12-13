@@ -1,5 +1,5 @@
 import { upstream } from "./adapters.js";
-import { primaryTvNetwork } from "./model.js";
+import { uniqueCreditNames } from "./model.js";
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -64,6 +64,33 @@ export function subscriptionProviders(rows, region = STREAMING_REGION) {
     : null;
 }
 
+// Verified premiere outlets by TMDB series identity, never matched by title.
+// Cops changed networks, and Monster can be indexed as an anthology or a separate installment.
+const verifiedOriginalOutlets = new Map([
+  [290856, "CBS"], // Marshals (2026)
+  [126027, "CBS"], // Ghosts (US, 2021)
+  [3670, "Fox"], // Cops (1989)
+  [342072, "Netflix"], // Monster (2022), anthology
+  [286801, "Netflix"], // Monster: The Ed Gein Story (2025)
+]);
+export function originalTvOutlet(data) {
+  const verified = verifiedOriginalOutlets.get(data?.id);
+  if (verified) return verified;
+  // Seerr/TMDB network credits have no chronology. Use a sole named network,
+  // but never assume the first of multiple credits aired the premiere.
+  const names = Array.isArray(data?.networks)
+    ? data.networks.map((row) => row?.name)
+    : [];
+  if (
+    !names.length ||
+    names.some((name) => typeof name !== "string" || !name.trim())
+  )
+    return null;
+  return new Set(names.map((name) => name.trim().toLowerCase())).size === 1
+    ? uniqueCreditNames(names, 1)
+    : null;
+}
+
 export function createStreamingLookup({
   read = upstream,
   now = Date.now,
@@ -108,7 +135,7 @@ export function createStreamingLookup({
           return data?.id === Number(id)
             ? {
                 providers: subscriptionProviders(data.watchProviders, region),
-                network: type === "tv" ? primaryTvNetwork(data) : null,
+                network: type === "tv" ? originalTvOutlet(data) : null,
               }
             : null;
         },
