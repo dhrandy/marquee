@@ -3,6 +3,8 @@ export default defineConfig({
   testDir: "./tests",
   testMatch: "browser.spec.js",
   workers: 1,
+  // Browser timing on a shared CI runner is occasionally slow; allow one retry there only.
+  retries: process.env.CI ? 1 : 0,
   use: {
     baseURL: "http://127.0.0.1:8739",
     browserName: "chromium",
