@@ -245,14 +245,16 @@ function applyDashboardPage() {
   $("#tab-order").value = state.prefs.firstTab || "discover";
   all("button[data-page]").forEach(button => { if (button.dataset.page === dashboardPage) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
   placeSearchBar();
-
+  if (home && document.body.dataset.entryLoaded) maybeScanLibrary();
 }
 $("#poster-size").addEventListener("change", event => { state.prefs.posterSize = event.target.value; persist(); });
 $("#tab-order").addEventListener("change", event => { state.prefs.firstTab = event.target.value; persist(); applyDashboardPage(); });
 $("#page-nav").addEventListener("click", event => {
   const button = event.target.closest("[data-page]");
   if (!button) return;
-  calendarSolo = false; dashboardPage = button.dataset.page; applyDashboardPage();
+  calendarSolo = false; dashboardPage = button.dataset.page;
+  libraryBrowseOpen = false; libraryService = null; renderLibraryServices();
+  applyDashboardPage();
   scrollTo({ top: 0, behavior: "instant" });
   autoRefreshShelves();
 });
@@ -564,6 +566,7 @@ async function enter(name, knownMe) {
   entryLoads.push(() => loadLibraryStats());
   await runStaggered(entryLoads);
   document.body.dataset.entryLoaded = "1";
+  maybeScanLibrary();
 }
 function fixBrokenPosters() {
   // One guarded listener per img: a failed poster swaps in the placeholder but
@@ -664,12 +667,12 @@ function renderRecent(items) {
   updateShelfHtml($("#recent"), items.length
       ? items
           .map((item) => {
-            const art = `<div class="poster-art"><img src="${item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${escape(item.art)}.svg`}" alt="${escape(item.title)} poster" loading="lazy">${watchedBadgeHtml(item)}${posterNetworkSlot(item, true)}</div>`;
+            const art = `<div class="poster-art"><img src="${item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${escape(item.art)}.svg`}" alt="${escape(item.title)} poster" loading="lazy">${watchedBadgeHtml(item)}${posterServiceSlot(item, true)}</div>`;
             const time = `<time ${!state.prefs.addedDates ? "hidden" : ""}>${item.added ? escape(new Date(item.added).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : "Added date not provided"}</time>`;
             const title = `<h3>${escape(item.title)}</h3>`;
             const head = `<button class="poster-link recent-detail" data-recent-index="${items.indexOf(item)}" aria-label="Details for ${escape(item.title)}">${art}${title}</button>`;
             const metadata = libraryShelfMetadata(item);
-            return `<article class="poster-card watch-later-card recent-card">${starHtml(item.watchKey,item.title)}${head}${time}<p class="recent-meta" title="${escape(metadata)}">${escape(metadata)}</p><div class="recent-provider">${posterStreamingSlot(item, true)}</div><div class="recent-rating">${ratingHtml(item.rating)}</div></article>`;
+            return `<article class="poster-card watch-later-card recent-card">${starHtml(item.watchKey,item.title)}${head}${time}<p class="recent-meta" title="${escape(metadata)}">${escape(metadata)}</p><div class="recent-rating">${ratingHtml(item.rating)}</div></article>`;
           })
           .join("")
       : '<p class="empty">No recent titles in your Jellyfin library.</p>');
@@ -682,8 +685,11 @@ async function loadRecent({ quiet = false } = {}) {
     const { items } = await shelfApi("/api/recent");
     if (request !== recentRequest) return;
     if (quiet && !safeShelfRefresh()) { delete shelfLastLoaded.recent; return; }
+    const hadRecent = Boolean(shelfLastLoaded.recent) || state.recentItems.length > 0;
     shelfLastLoaded.recent = Date.now();
     if (JSON.stringify(state.recentItems) === JSON.stringify(items) && $("#recent .poster-card")) { retryBrokenPosters("#recent"); return; }
+    const previousIds = new Set(state.recentItems.map(item=>item.id));
+    if (hadRecent && items.some(item=>!previousIds.has(item.id))) maybeScanLibrary(true);
     state.recentItems = items;
     replaceShelfContent($("#recent"), () => renderRecent(items));
   } catch (error) {
@@ -716,7 +722,7 @@ function scheduleShelfRefresh() {
 }
 async function autoRefreshShelves() {
   if (shelfRefreshBusy || (!shelfRefreshInterval() && !liveShelfInterval()) || !safeShelfRefresh()) return;
-  const keys = ["recent", "continueWatching", "nextUp", "watchNext", "watchLater", "topUnwatched", "leavingSoon", "requests", "calendar", "libraryStats", "inTheaters"].filter(key => (key === "libraryStats" ? dashboardPage === "home" : key === "calendar" && !$("#sidebar-calendar").hidden || pageSections[dashboardPage].includes(key)) && state.prefs[key] && intervalFor(key) && Date.now() - (shelfLastLoaded[key] || 0) >= intervalFor(key) * 60000);
+  const keys = ["recent", "continueWatching", "nextUp", "watchNext", "watchLater", "topUnwatched", "leavingSoon", "requests", "calendar", "libraryStats", "inTheaters"].filter(key => (key === "libraryStats" ? dashboardPage === "home" : key === "calendar" && !$("#sidebar-calendar").hidden || key === "recent" && dashboardPage === "home" && !phoneServiceLayout.matches || pageSections[dashboardPage].includes(key)) && state.prefs[key] && intervalFor(key) && Date.now() - (shelfLastLoaded[key] || 0) >= intervalFor(key) * 60000);
   if (!keys.length) return;
   shelfRefreshBusy = true;
   try {
@@ -726,7 +732,7 @@ async function autoRefreshShelves() {
     await Promise.all(keys.map(key => key === "recent" ? loadRecent({ quiet: true }) : key === "calendar" ? loadCalendar({ quiet: true }) : key === "requests" ? loadRequests({ quiet: true }) : key === "libraryStats" ? loadLibraryStats({quiet:true}) : key === "inTheaters" ? loadInTheaters({ quiet: true }) : loadPersonalShelf(key, { quiet: true })));
   } finally { shelfRefreshBusy = false; }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) autoRefreshShelves(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { autoRefreshShelves(); maybeScanLibrary(); } });
 $("#live-shelf-minutes").addEventListener("change", event => { state.prefs.liveShelfMinutes = Number(event.target.value); persist(); scheduleShelfRefresh(); });
 $("#shelf-refresh-minutes").addEventListener("change", event => { state.prefs.shelfRefreshMinutes = Number(event.target.value); persist(); scheduleShelfRefresh(); });
 $("#recent").addEventListener("click", (event) => {
@@ -740,6 +746,7 @@ $("#recent").addEventListener("click", (event) => {
     subtitle: item.subtitle,
     mediaType: item.type,
     ...item.detail,
+    streamingKey: posterStreamingKey(item, true),
     streamingProviders: streamingEntry(posterStreamingKey(item, true))?.providers,
     poster: item.image
       ? jellyfinImageUrl(item.id, item.imageTag)
@@ -1168,10 +1175,17 @@ function showTrailerSearchLink() {
   box.hidden = false;
 }
 function setDetailStreaming(event) {
-  const streaming = $("#episode-streaming");
-  const providers = event.streamingProviders || streamingEntry(streamingTitleKey({ tmdbId: event.mediaId, mediaType: event.mediaType }))?.providers;
-  streaming.textContent = providers?.length ? `US subscriptions: ${providers.map(provider => provider.name).join(", ")} · JustWatch` : "";
-  streaming.hidden = !streaming.textContent;
+  const key = event.streamingKey || streamingTitleKey({tmdbId:event.mediaId,mediaType:event.mediaType});
+  const cached = streamingEntry(key);
+  const providers = event.streamingProviders ?? cached?.providers;
+  $("#episode-service-badge").innerHTML = posterServiceBadge({providers, network:event.mediaType === "tv" ? event.network || cached?.network : null});
+  if (!key || providers !== undefined || state.demo || event.streamingPending) return;
+  const generation = accountGeneration;
+  event.streamingPending = true;
+  const done = cached?.done || fetchStreaming([key],generation);
+  Promise.resolve(done).then(() => {
+    if (generation === accountGeneration && currentDetail === event && $("#episode-detail").open) setDetailStreaming(event);
+  });
 }
 function showDetail(event) {
   currentDetail = event;
@@ -1266,6 +1280,7 @@ function showDetail(event) {
   const poster = $("#episode-poster");
   const hero = $(".episode-hero");
   const posterSource = event.poster || null;
+  $("#episode-service-badge").hidden = !posterSource;
   const backdropSource = event.backdrop || posterSource;
   hero.classList.toggle("has-poster", Boolean(posterSource));
   poster.hidden = !posterSource;
@@ -1439,7 +1454,7 @@ function resultCardHtml(r, includeContentRating = false) {
     : state.requestAccess[r.mediaType]
       ? `<button class="request-btn${shelf ? " poster-request" : ""}"${shelf ? ` aria-label="Request ${escape(r.title)}" title="Request ${escape(r.title)}"` : ""} data-request data-media-type="${r.mediaType}" data-media-id="${r.id}" data-title="${escape(r.title)}">${shelf ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' : "Request"}</button>`
       : `<span class="request-unavailable">${escape(state.requestAccess.reason || state.requestAccess[`${r.mediaType}Reason`] || "Requests disabled in Seerr")}</span>`;
-  return `<article class="result-card" data-availability="${Number.isInteger(r.availability) ? r.availability : ""}"><div class="poster-art" role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.id}" aria-label="Details for ${escape(r.title)}"><img src="${r.poster ? (r.poster.startsWith("/") ? `/api/seerr/image?path=${encodeURIComponent(r.poster)}` : `/art/${encodeURIComponent(r.poster)}.svg`) : "/art/placeholder.svg"}" alt="" loading="lazy">${statusBadgeHtml(r)}${watchedBadgeHtml(r)}${posterNetworkSlot({tmdbId:r.id,mediaType:r.mediaType})}</div>${starHtml(r.watchKey,r.title)}${shelf && action.startsWith("<button") ? action : ""}${shelf ? '<div class="result-caption"><div class="caption-copy">' : ""}<h3>${escape(r.title)}</h3><p class="result-meta">${[shelf && r.streamer ? r.streamer : r.mediaType === "movie" ? "Movie" : "TV", r.year, shelf ? r.contentRating : null].filter(Boolean).map(escape).join(" · ")}${includeContentRating ? `<span class="row-cert row-cert-pending" aria-hidden="true"></span>` : ""}</p>${shelf ? `</div><div class="caption-baseline" aria-hidden="true"><span class="caption-title-space"></span><span class="caption-meta-space">${[r.streamer || (r.mediaType === "movie" ? "Movie" : "TV"), r.year, r.contentRating].filter(Boolean).map(escape).join(" · ")}</span></div></div>` : ""}${posterStreamingSlot({ tmdbId: r.id, mediaType: r.mediaType })}${ratingHtml(r.rating)}${r.overview ? `<p class="result-overview">${escape(r.overview)}</p>` : ""}${shelf ? "" : `<div class="result-action">${action}</div>`}</article>`;
+  return `<article class="result-card" data-availability="${Number.isInteger(r.availability) ? r.availability : ""}"><div class="poster-art" role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.id}" aria-label="Details for ${escape(r.title)}"><img src="${r.poster ? (r.poster.startsWith("/") ? `/api/seerr/image?path=${encodeURIComponent(r.poster)}` : `/art/${encodeURIComponent(r.poster)}.svg`) : "/art/placeholder.svg"}" alt="" loading="lazy">${statusBadgeHtml(r)}${watchedBadgeHtml(r)}${posterServiceSlot({tmdbId:r.id,mediaType:r.mediaType})}</div>${starHtml(r.watchKey,r.title)}${shelf && action.startsWith("<button") ? action : ""}${shelf ? '<div class="result-caption"><div class="caption-copy">' : ""}<h3>${escape(r.title)}</h3><p class="result-meta">${[r.mediaType === "movie" ? "Movie" : "TV", r.year, shelf ? r.contentRating : null].filter(Boolean).map(escape).join(" · ")}${includeContentRating ? `<span class="row-cert row-cert-pending" aria-hidden="true"></span>` : ""}</p>${shelf ? `</div><div class="caption-baseline" aria-hidden="true"><span class="caption-title-space"></span><span class="caption-meta-space">${[r.mediaType === "movie" ? "Movie" : "TV", r.year, r.contentRating].filter(Boolean).map(escape).join(" · ")}</span></div></div>` : ""}${ratingHtml(r.rating)}${r.overview ? `<p class="result-overview">${escape(r.overview)}</p>` : ""}${shelf ? "" : `<div class="result-action">${action}</div>`}</article>`;
 }
 function renderSearch(results) {
   updateShelfHtml($("#search-results"), results.length
@@ -1510,7 +1525,8 @@ async function openMediaDetail(card, status, fromInTheaters = false) {
       const availability = card.closest(".result-card")?.dataset.availability;
       detail.availability = availability ? Number(availability) : null;
     }
-    detail.streamingProviders = streamingEntry(streamingTitleKey({ tmdbId: Number(card.dataset.detailId), mediaType: card.dataset.detailType }))?.providers;
+    detail.streamingKey = streamingTitleKey({ tmdbId: Number(card.dataset.detailId), mediaType: card.dataset.detailType });
+    detail.streamingProviders = streamingEntry(detail.streamingKey)?.providers;
     showDetail(detail);
   } catch (error) {
     status.textContent = error.message;
@@ -1598,14 +1614,14 @@ function requestThumbHtml(r) {
       ? `/api/seerr/image?path=${encodeURIComponent(r.poster)}`
       : `/art/${encodeURIComponent(r.poster)}.svg`
     : "/art/placeholder.svg";
-  return `<div class="poster-art request-thumb"><img src="${src}" alt="" loading="lazy"></div>`;
+  return `<div class="poster-art request-thumb"><img src="${src}" alt="" loading="lazy">${posterServiceSlot(r)}</div>`;
 }
 function renderRequests(requests) {
   $("#requests").innerHTML = requests.length
     ? requests
         .map((r) => {
           const [label, cls] = requestStatus(r);
-          return `<div class="request-row"${Number.isInteger(r.tmdbId) && r.tmdbId > 0 ? ` role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.tmdbId}" aria-label="Details for ${escape(r.title)}"` : ""}>${requestThumbHtml(r)}<span class="status-dot ${cls}"></span>${starHtml(r.watchKey,r.title)}<div class="grow"><strong>${escape(r.title)}</strong><small>${r.mediaType === "movie" ? "Movie" : "TV"} · by ${escape(r.requestedBy || "Unknown requester")}${r.createdAt ? ` · requested ${escape(new Date(r.createdAt).toLocaleDateString([], { month: "short", day: "numeric" }))}` : ""}</small>${posterStreamingSlot(r)}</div><span class="request-status-label">${label}</span></div>`;
+          return `<div class="request-row"${Number.isInteger(r.tmdbId) && r.tmdbId > 0 ? ` role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.tmdbId}" aria-label="Details for ${escape(r.title)}"` : ""}>${requestThumbHtml(r)}<span class="status-dot ${cls}"></span>${starHtml(r.watchKey,r.title)}<div class="grow"><strong>${escape(r.title)}</strong><small>${r.mediaType === "movie" ? "Movie" : "TV"} · by ${escape(r.requestedBy || "Unknown requester")}${r.createdAt ? ` · requested ${escape(new Date(r.createdAt).toLocaleDateString([], { month: "short", day: "numeric" }))}` : ""}</small></div><span class="request-status-label">${label}</span></div>`;
         })
         .join("")
     : '<p class="empty">No requests yet.</p>';
@@ -2222,7 +2238,13 @@ let watchLaterKeys = new Set();
 function starHtml(key,title) {return key ? `<button class="watch-star ${watchLaterKeys.has(key) ? "starred" : ""}" data-watch-key="${escape(key)}" aria-pressed="${watchLaterKeys.has(key)}" aria-label="${watchLaterKeys.has(key) ? "Remove from" : "Add to"} Watchlist: ${escape(title)}" title="${watchLaterKeys.has(key) ? "Remove from" : "Add to"} Watchlist">${starIcon}</button>` : "";}
 function refreshStars() { for(const button of all('[data-watch-key]')) {const saved=watchLaterKeys.has(button.dataset.watchKey);button.classList.toggle("starred",saved);button.setAttribute("aria-pressed",String(saved));button.title=`${saved ? "Remove from" : "Add to"} Watchlist`;button.setAttribute("aria-label",button.title);} }
 function setDetailStar(event) {const button=$('#episode-star');button.innerHTML=starIcon;button.hidden=!event.watchKey;button.dataset.watchKey=event.watchKey || '';refreshStars();}
-const desktopWatchServices = matchMedia("(min-width: 1200px)");
+const phoneServiceLayout = matchMedia("(max-width: 700px), (hover: none), (pointer: coarse)");
+phoneServiceLayout.addEventListener("change", () => {
+  if (!phoneServiceLayout.matches || !libraryBrowseOpen) return;
+  libraryBrowseOpen = false; libraryService = null;
+  placeWatchServicePanel(); renderLibraryServices();
+});
+const desktopWatchServices = matchMedia("(min-width: 1200px) and (hover: hover) and (pointer: fine)");
 desktopWatchServices.addEventListener("change", applyDashboardPage);
 function placeWatchServicePanel() {
   const sidebar = $("#watch-service-sidebar"), panel = $("#library-services-tools"), section = $("#library-services-section");
@@ -2243,14 +2265,17 @@ function placeWatchServicePanel() {
 
 const streamingCache = new Map();
 const streamingTtl = 86400000;
-let libraryBrowseOpen = false, libraryBrowseScan = null, libraryItemsById = new Map(), libraryService = null, libraryVisibleLimit = 36;
+let libraryRefreshPending = false, libraryServiceExpanded = false, libraryBrowseOpen = false, libraryBrowseScan = null, libraryItemsById = new Map(), libraryService = null, libraryVisibleLimit = 36, libraryScannedAt = 0, libraryAttemptedAt = 0;
 function resetStreaming() {
   streamingCache.clear();
   pendingPosterSlots.clear();
   clearTimeout(posterTimer); posterTimer = null;
   streamingObserver?.disconnect();
   libraryBrowseOpen = false;
+  libraryServiceExpanded = false;
+  libraryRefreshPending = false;
   libraryBrowseScan = null;
+  libraryScannedAt = libraryAttemptedAt = 0;
   libraryItemsById = new Map();
   libraryService = null;
   libraryVisibleLimit = 36;
@@ -2290,29 +2315,22 @@ async function fetchStreaming(keys, generation) {
   finish();
   if (pendingPosterSlots.size) fillPosterSlots();
 }
-function streamingCaption(providers) {
-  if (!providers?.length) return "";
-  const suffix = providers.length > 1 ? `<span aria-hidden="true">+${providers.length - 1}</span>` : "";
-  const label = escape(`US subscriptions (JustWatch): ${providers.map(provider => provider.name).join(", ")}`);
-  return `<p class="streaming-caption" title="${label}" aria-label="${label}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H3zM7 17h6"/></svg><span>${escape(providers[0].name)}</span>${suffix}</p>`;
-}
 function posterStreamingKey(item, library) {
   // Recent/continue-watching can represent episodes. Resolve through the series
   // library ID instead of accidentally treating an episode TMDB ID as a show.
   const title = library && ["episode", "season"].includes(item.watchedScope) ? null : streamingTitleKey(item);
   return title || (library && /^[A-Za-z0-9-]{1,100}$/.test(item.id || "") ? `library:${item.id}` : null);
 }
-function posterStreamingSlot(item, library = false) {
-  const key = posterStreamingKey(item, library);
-  return key ? `<div class="poster-streaming-slot" data-streaming-key="${key}">${streamingCaption(streamingEntry(key)?.providers)}</div>` : "";
+function posterServiceBadge(entry, preferred) {
+  const providers = entry?.providers;
+  const title = providers?.find(provider => provider.id === preferred)?.name || providers?.[0]?.name || entry?.network;
+  if (typeof title !== "string" || !title.trim()) return "";
+  const label = providers?.length ? `US subscriptions (JustWatch): ${providers.map(provider=>provider.name).join(", ")}` : `Network: ${title}`;
+  return `<span class="poster-network-badge" title="${escape(label)}">${escape(title)}</span>`;
 }
-function posterNetworkBadge(network) {
-  return typeof network === "string" && network.trim() ? `<span class="poster-network-badge" title="Network: ${escape(network)}">${escape(network)}</span>` : "";
-}
-function posterNetworkSlot(item, library = false) {
-  if ((item.type || item.mediaType || item.detail?.mediaType) !== "tv") return "";
+function posterServiceSlot(item, library = false) {
   const key = posterStreamingKey(item, library);
-  return key ? `<div class="poster-network-slot" data-streaming-key="${key}">${posterNetworkBadge(streamingEntry(key)?.network)}</div>` : "";
+  return key ? `<div class="poster-network-slot" data-streaming-key="${key}">${posterServiceBadge(streamingEntry(key))}</div>` : "";
 }
 const pendingPosterSlots = new Set();
 let posterTimer = null, posterLoading = false;
@@ -2336,7 +2354,7 @@ function fillPosterSlots() {
     if (!slot.isConnected) { pendingPosterSlots.delete(slot); continue; }
     const entry = streamingEntry(slot.dataset.streamingKey);
     if (entry?.providers === undefined) continue;
-    slot.innerHTML = slot.classList.contains("poster-network-slot") ? posterNetworkBadge(entry.network) : streamingCaption(entry.providers);
+    slot.innerHTML = posterServiceBadge(entry);
     pendingPosterSlots.delete(slot);
   }
   if (posterTimer || posterLoading || !pendingPosterSlots.size) return;
@@ -2352,7 +2370,7 @@ function fillPosterSlots() {
 function serviceBrowseCard(item) {
   const image = item.image ? jellyfinImageUrl(item.id,item.imageTag) : `/art/${item.art || "placeholder"}.svg`;
   const metadata = [item.type === "tv" ? "TV" : "Movie", item.year].filter(Boolean).join(" · ");
-  return `<article class="poster-card" data-card-key="${escape(item.id)}"><button type="button" class="poster-link" data-service-title="${escape(item.id)}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterNetworkBadge(item.network)}</div><h3>${escape(item.title)}</h3></button><p>${escape(metadata)}</p>${streamingCaption(item.providers)}</article>`;
+  return `<article class="poster-card" data-card-key="${escape(item.id)}"><button type="button" class="poster-link" data-service-title="${escape(item.id)}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceBadge(item, libraryService)}</div><h3>${escape(item.title)}</h3></button><p>${escape(metadata)}</p></article>`;
 }
 function renderLibraryServices() {
   const filters = $("#library-service-filters"), note = $("#library-service-note"), results = $("#library-service-results");
@@ -2367,9 +2385,15 @@ function renderLibraryServices() {
       groups.get(provider.id).count++;
     }
   }
-  const buttons = [{id:"all",name:"All titles",count:items.length}, ...[...groups.values()].sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name))];
+  const ranked = [...groups.values()].sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name));
+  const shown = libraryServiceExpanded ? ranked : ranked.slice(0,15);
+  const buttons = [{id:"all",name:"All titles",count:items.length}, ...shown];
+  const expand = $("#library-service-expand");
+  expand.hidden = ranked.length <= 15;
+  expand.setAttribute("aria-expanded",String(libraryServiceExpanded));
+  expand.textContent = libraryServiceExpanded ? "Show top 15" : `Show ${Math.max(0,ranked.length-15)} more services`;
   const focused = document.activeElement?.dataset.libraryService;
-  const markup = libraryBrowseScan || items.length ? buttons.map(service=>`<button type="button" data-library-service="${service.id}" aria-pressed="${libraryBrowseOpen && (libraryService ?? "all") === service.id}"><span>${escape(service.name)}</span><strong>${service.count}</strong></button>`).join("") : "";
+  const markup = libraryBrowseScan || items.length ? buttons.map(service=>`<button type="button" data-library-service="${service.id}" aria-pressed="${(libraryBrowseOpen ? libraryService : "all") === service.id}"><span>${escape(service.name)}</span><strong>${service.count}</strong></button>`).join("") : "";
   if (filters.innerHTML !== markup) {
     filters.innerHTML = markup;
     if (focused) [...filters.children].find(button=>button.dataset.libraryService===focused)?.focus({preventScroll:true});
@@ -2383,8 +2407,8 @@ function renderLibraryServices() {
   const text = messages.join(" · ");
   if (note.textContent !== text) note.textContent = text;
   const scan = $("#service-scan");
-  scan.hidden = Boolean(libraryBrowseScan && !libraryBrowseScan.error);
-  scan.textContent = libraryBrowseScan?.error ? "Retry library scan" : "Scan Jellyfin library";
+  scan.disabled = Boolean(scanning);
+  scan.textContent = libraryBrowseScan?.error ? "Retry library scan" : scanning ? "Scanning…" : libraryScannedAt ? "Rescan library" : "Scan Jellyfin library";
   $("#services-return").hidden = !libraryBrowseOpen;
   results.hidden = !libraryBrowseOpen;
   const matches = items.filter(item=>libraryService === null || item.providers?.some(provider=>provider.id===libraryService));
@@ -2394,53 +2418,78 @@ function renderLibraryServices() {
     fixBrokenPosters();
   } else results.replaceChildren();
 }
+// No clock-driven rescan: the first visit scans, new titles in Recently added refresh incrementally, and the button is the manual control.
+function maybeScanLibrary(newTitle = false) {
+  if (phoneServiceLayout.matches || $("#dashboard").hidden || !document.body.dataset.entryLoaded) return;
+  if (newTitle) libraryRefreshPending = true;
+  if (document.hidden || libraryBrowseScan?.running) return;
+  if (libraryRefreshPending || (!libraryScannedAt && dashboardPage === "home" && Date.now() - libraryAttemptedAt >= 5 * 60000)) scanLibraryServices();
+}
 async function scanLibraryServices() {
   if (libraryBrowseScan?.running) return;
   const generation = accountGeneration;
+  libraryRefreshPending = false;
   const scan = libraryBrowseScan = { running:true, error:false };
-  libraryItemsById = new Map();
+  const prior = libraryItemsById, nextIndex = new Map();
+  const initial = !prior.size;
+  if (initial) libraryItemsById = nextIndex;
+  libraryAttemptedAt = Date.now();
   renderLibraryServices();
   try {
     let start = 0;
     do {
       const {items,next} = await api(`/api/library-services?start=${start}`);
       if (generation !== accountGeneration) return;
-      for (const item of items) libraryItemsById.set(item.id,item);
-      renderLibraryServices();
-      const keys = [...new Set(items.map(streamingTitleKey).filter(Boolean))];
+      for (const item of items) {
+        const old = prior.get(item.id);
+        if (old && old.tmdbId === item.tmdbId && old.type === item.type && old.providers !== null && Date.now() - old.providersAt < 24*3600000) Object.assign(item,{providers:old.providers, network:old.network, providersAt:old.providersAt});
+        nextIndex.set(item.id,item);
+      }
+      if (initial) renderLibraryServices();
+      const keys = [...new Set(items.filter(item=>item.providers===undefined).map(streamingTitleKey).filter(Boolean))];
       for (let offset=0; offset<keys.length; offset+=20) {
         const batch = keys.slice(offset,offset+20);
         await Promise.all([fetchStreaming(batch,generation), ...batch.map(key=>streamingEntry(key)?.done)]);
         if (generation !== accountGeneration) return;
         for (const item of items) {
+          if (item.providers !== undefined) continue;
           const key = streamingTitleKey(item);
           const entry = streamingEntry(key);
-          if (!key || entry?.providers !== undefined) Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null});
+          if (!key || entry?.providers !== undefined) Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null, providersAt:Date.now()});
         }
-        renderLibraryServices();
+        if (initial) renderLibraryServices();
+        await new Promise(resolve=>setTimeout(resolve, 250));
       }
       for (const item of items) if (item.providers === undefined) {
         const entry = streamingEntry(streamingTitleKey(item));
-        Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null});
+        Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null, providersAt:Date.now()});
       }
       if (next !== null && (!Number.isSafeInteger(next) || next <= start)) throw new Error("Library pagination did not advance.");
       start = next;
     } while (start !== null);
+    libraryScannedAt = Date.now();
+    libraryItemsById = nextIndex;
   } catch { scan.error = true; }
-  finally { if (generation === accountGeneration) { scan.running = false; renderLibraryServices(); } }
+  finally { if (generation === accountGeneration) { scan.running = false; renderLibraryServices(); if (libraryRefreshPending) maybeScanLibrary(); } }
 }
-$("#service-scan").addEventListener("click", () => { libraryBrowseOpen = true; libraryService = null; libraryVisibleLimit = 36; placeWatchServicePanel(); scanLibraryServices(); });
-$("#services-return").addEventListener("click", () => { libraryBrowseOpen = false; placeWatchServicePanel(); renderLibraryServices(); });
+$("#service-scan").addEventListener("click", () => { libraryVisibleLimit = 36; placeWatchServicePanel(); scanLibraryServices(); });
+$("#services-return").addEventListener("click", () => { libraryBrowseOpen = false; libraryService = null; placeWatchServicePanel(); renderLibraryServices(); });
 $("#service-next").addEventListener("click", () => { libraryVisibleLimit += 36; renderLibraryServices(); });
+$("#library-service-expand").addEventListener("click", () => {
+  libraryServiceExpanded = !libraryServiceExpanded;
+  renderLibraryServices();
+});
 $("#library-service-filters").addEventListener("click", event => {
   const button = event.target.closest("[data-library-service]");
   if (!button) return;
-  libraryService = button.dataset.libraryService === "all" ? null : Number(button.dataset.libraryService);
+  const selected = button.dataset.libraryService === "all" ? null : Number(button.dataset.libraryService);
+  libraryService = libraryBrowseOpen && libraryService === selected ? null : selected;
   libraryVisibleLimit = 36;
-  libraryBrowseOpen = true;
+  // Picking a service takes over the page; All titles returns to the shelves.
+  libraryBrowseOpen = libraryService !== null;
   placeWatchServicePanel();
   renderLibraryServices();
-  $("#library-services-section").scrollIntoView({ block:"start" });
+  if (libraryBrowseOpen) $("#library-services-section").scrollIntoView({ block:"start" });
 });
 $("#library-service-results").addEventListener("click", event => {
   const button = event.target.closest("[data-service-title]");
@@ -2452,7 +2501,7 @@ function renderPersonalShelf(key, items) {
   if (key === "watchLater") {
     updateShelfHtml($("#watchLater-content"), items.length ? items.map((item,index)=>{
       const image = item.image ? jellyfinImageUrl(item.libraryId,item.imageTag) : item.poster ? `/api/seerr/image?path=${encodeURIComponent(item.poster)}` : `/art/${item.art || "placeholder"}.svg`;
-      return `<article class="poster-card watch-later-card" data-card-key="${escape(item.key)}"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterNetworkSlot(item)}</div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type === "movie" ? "Movie" : "TV",item.year].filter(Boolean).join(" · "))}</p>${posterStreamingSlot(item)}</article>`;
+      return `<article class="poster-card watch-later-card" data-card-key="${escape(item.key)}"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy">${posterServiceSlot(item)}</div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type === "movie" ? "Movie" : "TV",item.year].filter(Boolean).join(" · "))}</p></article>`;
     }).join("") : '<p class="empty">Star a movie or show on Jellyfin to save it for later. Separate from Jellyfin Favorites.</p>');
     observeStreaming($("#watchLater-content"));
     fixBrokenPosters();
@@ -2462,7 +2511,7 @@ function renderPersonalShelf(key, items) {
   updateShelfHtml($(`#${key}-content`), items.length ? items.map((item, index) => {
     if (key === "watchNext" && !matchesWatchNextMode(item)) return "";
     const poster = item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`;
-    return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}<button class="poster-link" data-personal="${key}" data-index="${index}"><div class="poster-art"><img src="${escape(poster || "/art/placeholder.svg")}" alt="" loading="lazy">${watchedBadgeHtml(item)}${posterNetworkSlot(item, true)}${key === "continueWatching" ? `<progress class="poster-progress" max="100" value="${Math.min(100, Math.max(0, Number(item.progress) || 0))}" aria-label="${escape(item.title)} watch progress"></progress>` : ""}</div><h3>${escape(item.title)}</h3></button><p>${escape(libraryShelfMetadata(item))}</p>${key === "leavingSoon" ? `<p class="leaving-date">${escape(leavingLabel(item))}</p>` : ""}${key === "continueWatching" ? `<p>${item.remaining ? `${item.remaining} min left` : "In progress"}</p>` : ""}${posterStreamingSlot(item, true)}${key === "watchlist" ? `<button class="watchlist-remove" data-remove-id="${escape(item.favoriteId)}" aria-label="Remove ${escape(item.title)} from Jellyfin favorites" title="Remove from Jellyfin favorites" aria-pressed="true">${heartIcon}</button>` : ""}</article>`;
+    return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}<button class="poster-link" data-personal="${key}" data-index="${index}"><div class="poster-art"><img src="${escape(poster || "/art/placeholder.svg")}" alt="" loading="lazy">${watchedBadgeHtml(item)}${posterServiceSlot(item, true)}${key === "continueWatching" ? `<progress class="poster-progress" max="100" value="${Math.min(100, Math.max(0, Number(item.progress) || 0))}" aria-label="${escape(item.title)} watch progress"></progress>` : ""}</div><h3>${escape(item.title)}</h3></button><p>${escape(libraryShelfMetadata(item))}</p>${key === "leavingSoon" ? `<p class="leaving-date">${escape(leavingLabel(item))}</p>` : ""}${key === "continueWatching" ? `<p>${item.remaining ? `${item.remaining} min left` : "In progress"}</p>` : ""}${key === "watchlist" ? `<button class="watchlist-remove" data-remove-id="${escape(item.favoriteId)}" aria-label="Remove ${escape(item.title)} from Jellyfin favorites" title="Remove from Jellyfin favorites" aria-pressed="true">${heartIcon}</button>` : ""}</article>`;
   }).join("") : `<p class="empty">${key === "watchNext" ? "No unwatched library picks right now." : key === "topUnwatched" ? "No unwatched movies rated 7 or higher right now." : key === "leavingSoon" ? "No eligible scheduled departures in your Jellyfin library." : key === "watchlist" ? "Your Jellyfin movie and series favorites appear here. Use the heart in a title's popout to add one." : key === "continueWatching" ? "Nothing in progress. Start watching in Jellyfin and it appears here." : "No next episodes yet. Your Jellyfin viewing history fills this shelf."}</p>`);
   if (key === "watchNext" && !$(`#${key}-content .poster-card`)) updateShelfHtml($(`#${key}-content`), '<p class="empty">No picks in this batch match your filters.</p>');
   fixBrokenPosters();
@@ -2481,7 +2530,7 @@ $("#episode-save").addEventListener("click", async () => {
 });
 $("#dashboard main").addEventListener("click", async event => {
   const savedTitle = event.target.closest('[data-watch-later-index]');
-  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,streamingProviders:streamingEntry(streamingTitleKey(item))?.providers,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
+  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,streamingKey:streamingTitleKey(item),streamingProviders:streamingEntry(streamingTitleKey(item))?.providers,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
   const filter = event.target.closest("[data-watch-next-filter]");
   if (filter) {
     const key = filter.dataset.watchNextFilter, modes = watchNextModes[key];
@@ -2495,7 +2544,7 @@ $("#dashboard main").addEventListener("click", async event => {
   const button = event.target.closest("[data-personal]");
   if (!button) return;
   const key = button.dataset.personal, item = (key === "watchlist" ? state.watchlistItems : state.personalItems[key])[Number(button.dataset.index)];
-  { showDetail({ title: item.title, subtitle: item.subtitle, mediaType: item.detail?.mediaType || (item.watchedScope === "movie" ? "movie" : "tv"), ...item.detail, streamingProviders:streamingEntry(posterStreamingKey(item, true))?.providers, watchKey:item.watchKey, favoriteId: item.favoriteId, favorite: item.favorite, watched: item.watched, watchedScope: item.watchedScope, poster: item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`, backdrop: item.backdropId ? jellyfinImageUrl(item.backdropId, item.backdropTag, "Backdrop") : null, playLink: item.link, availability: 5, factsUrl: `/api/library/${encodeURIComponent(item.id)}/facts` }); setDetailPlay(key === "continueWatching"); }
+  { showDetail({ title: item.title, subtitle: item.subtitle, mediaType: item.detail?.mediaType || (item.watchedScope === "movie" ? "movie" : "tv"), ...item.detail, streamingKey:posterStreamingKey(item, true), streamingProviders:streamingEntry(posterStreamingKey(item, true))?.providers, watchKey:item.watchKey, favoriteId: item.favoriteId, favorite: item.favorite, watched: item.watched, watchedScope: item.watchedScope, poster: item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`, backdrop: item.backdropId ? jellyfinImageUrl(item.backdropId, item.backdropTag, "Backdrop") : null, playLink: item.link, availability: 5, factsUrl: `/api/library/${encodeURIComponent(item.id)}/facts` }); setDetailPlay(key === "continueWatching"); }
 });
 
 function buildIconGuide() {

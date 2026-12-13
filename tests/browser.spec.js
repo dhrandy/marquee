@@ -18,7 +18,7 @@ async function login(page, { sidebar = false } = {}) {
   // Existing-user fixture: most tests exercise the search-enabled home page.
   await page.addInitScript(() => {
     const key = "marquee:Demo viewer:preferences";
-    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search: true, watchNext: false, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,requests:true,libraryStats:false,desktopSidebar:false }));
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search: true, watchNext: false, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,requests:true,libraryStats:false,desktopSidebar:false,libraryScanHours:0 }));
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Explore demo" }).click();
@@ -3679,23 +3679,27 @@ test('Jellyfin library service filters include unstarred titles on desktop and s
     const keys = new URL(route.request().url()).searchParams.get('titles').split(',');
     return route.fulfill({ json: { region:'US', titles:Object.fromEntries(keys.map(key => [key, providers[key] ?? null])), networks:{ 'tv:102':'CBS', 'tv:104':'Hulu' } } });
   });
-  await page.setViewportSize({ width:360, height:420 });
-  await page.addInitScript(() => { const key="marquee:Demo viewer:preferences"; if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search:true, desktopSidebar:true, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,watchNext:false,requests:true,libraryStats:false })); });
+  await page.setViewportSize({ width:820, height:1000 });
+  await page.addInitScript(() => { const key="marquee:Demo viewer:preferences"; if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search:true, desktopSidebar:true, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,watchNext:false,requests:true,libraryStats:false,libraryScanHours:0 })); });
   await login(page);
   await page.evaluate(() => { document.querySelector('.masthead .app-name').textContent = 'Marquee'; });
   await view(page, 'home');
   const section = page.locator('#library-services-section'), filters = page.locator('#library-service-filters');
   await expect(page.locator('#watchLater-content .poster-card')).toHaveCount(1);
-  await page.getByRole('button',{name:'Scan Jellyfin library'}).click();
+  await page.getByRole('button',{name:'Rescan library'}).click();
   await expect(filters.getByRole('button',{name:'Netflix 2'})).toBeVisible();
   await expect(filters.getByRole('button',{name:'Prime Video 2'})).toBeVisible();
   await expect(page.locator('#library-service-note')).toContainText('1 without provider data');
-  await expect(section.locator('.poster-card')).toHaveCount(6);
+  // Scanning adds the service browser alongside the shelves; it does not replace them.
+  await expect(section.locator('.poster-card')).toHaveCount(0);
+  await expect(page.locator('#watchLater-content .poster-card').first()).toBeVisible();
   await filters.getByRole('button',{name:'Netflix 2'}).click();
   await expect(section.locator('.poster-card h3')).toHaveText(['The Last Signal','North of Nowhere']);
+  await expect(page.locator('#watchLater-content')).toBeHidden();
   await filters.getByRole('button',{name:'All titles 6'}).click();
-  await expect(section.locator('.poster-card')).toHaveCount(6);
-  expect(pages).toBe(2);
+  await expect(section.locator('.poster-card')).toHaveCount(0);
+  await expect(page.locator('#watchLater-content .poster-card').first()).toBeVisible();
+  expect(pages).toBe(4); // two pages on first visit, two on manual rescan
   for (const [width,height] of [[360,520],[820,1000],[1440,950]]) {
     await page.setViewportSize({ width, height });
     const sidebar = page.locator('#watch-service-sidebar');
@@ -3706,18 +3710,21 @@ test('Jellyfin library service filters include unstarred titles on desktop and s
       await expect(section.locator('.poster-card')).toHaveCount(2);
     } else {
       await expect(sidebar).toBeHidden();
-      await expect(section.getByRole('button',{ name:'Netflix 2' })).toBeVisible();
+      if (width <= 700) await expect(section.getByRole('button',{ name:'Netflix 2' })).toBeHidden();
+      else await expect(section.getByRole('button',{ name:'Netflix 2' })).toBeVisible();
     }
     await page.evaluate(() => scrollTo(0,0));
-    await page.screenshot({ path:`${shots}/marquee-beta20-library-${width}.png`, animations:'disabled' });
+    await page.screenshot({ path:`${shots}/marquee-beta21-library-${width}.png`, animations:'disabled' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.getByRole('button',{name:'Back to shelves'}).click();
   await expect(page.locator('#watchLater-content .poster-card')).toHaveCount(1);
   await expect(page.locator('#watchLater-content .poster-card').first()).toBeVisible();
+  await page.evaluate(() => scrollTo(0,0));
+  await page.screenshot({ path:`${shots}/marquee-beta21-shelves-1440.png`, animations:'disabled' });
 });
 
-test('Visible catalog and Jellyfin posters show subscription badges outside the art', async ({ page }) => {
+test('Catalog and Jellyfin posters use one provider badge and no caption duplicate', async ({ page }) => {
   await page.setViewportSize({ width:360, height:570 });
   await page.route('**/api/streaming?*', route => {
     const params = new URL(route.request().url()).searchParams;
@@ -3732,23 +3739,24 @@ test('Visible catalog and Jellyfin posters show subscription badges outside the 
   await page.locator('#search-form input[name="query"]').fill('Sample');
   const result = page.locator('#search-results .result-card').first();
   await result.scrollIntoViewIfNeeded();
-  const badge = result.locator('.streaming-caption');
-  await expect(badge).toHaveText('Netflix+1');
-  await expect(result.locator('.poster-art .streaming-caption')).toHaveCount(0);
+  const badge = result.locator('.poster-art .poster-network-badge');
+  await expect(badge).toHaveText('Netflix');
+  await expect(result.locator('.streaming-caption')).toHaveCount(0);
   await expect(result.getByRole('button',{name:'Request', exact:true})).toBeVisible();
   await expect(page.locator('#search-results .result-card').nth(1).locator('.streaming-caption')).toHaveCount(0);
   await page.evaluate(() => { state.recentItems = [{ ...state.recentItems.find(item=>item.id==='2'), title:'North of Nowhere',poster:'north',watchedScope:'season' }]; renderRecent(state.recentItems); });
   await page.locator('#recent .poster-card').first().scrollIntoViewIfNeeded();
-  await expect(page.locator('#recent .streaming-caption')).toHaveText('Netflix+1');
-  await expect(page.locator('#recent .poster-network-badge')).toHaveText('CBS');
+  await expect(page.locator('#recent .streaming-caption')).toHaveCount(0);
+  await expect(page.locator('#recent .poster-network-badge')).toHaveText('Netflix');
   await page.locator('#recent [data-recent-index]').click();
-  await expect(page.locator('#episode-streaming')).toHaveText('US subscriptions: Netflix, Hulu · JustWatch');
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Netflix');
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveAttribute('title', 'US subscriptions (JustWatch): Netflix, Hulu');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('Desktop sidebar replaces the duplicate calendar, with full calendar as fallback', async ({ page }) => {
   await page.setViewportSize({ width:1440,height:950 });
-  await page.addInitScript(() => { const key="marquee:Demo viewer:preferences"; if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search:true, desktopSidebar:true, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,watchNext:false,requests:true,libraryStats:false })); });
+  await page.addInitScript(() => { const key="marquee:Demo viewer:preferences"; if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ search:true, desktopSidebar:true, personalShelvesReset:true,shelvesDefaultsV3:true,continueWatching:false,nextUp:false,watchNext:false,requests:true,libraryStats:false,libraryScanHours:0 })); });
   await login(page, { sidebar:true });
   const sidebar = page.locator('#watch-service-sidebar');
   const summary = sidebar.getByRole('heading', {name:'Episode calendar'});
@@ -3810,12 +3818,129 @@ test('Recently added lines up long titles, short titles and missing captions', a
   });
   for (const width of [1440,360]) {
     await page.setViewportSize({ width,height:840 });
-    for (const selector of ['time','.recent-meta','.recent-provider','.recent-rating','.streaming-caption','.media-rating:not([hidden])']) {
+    for (const selector of ['time','.recent-meta','.recent-rating','.media-rating:not([hidden])']) {
       const tops = await page.locator(`#recent .recent-card ${selector}`).evaluateAll(nodes=>nodes.map(node=>Math.round(node.getBoundingClientRect().top)));
       expect(new Set(tops).size).toBe(1);
     }
-    await expect(page.locator('#recent .poster-network-badge').first()).toHaveText('CBS');
-    await page.locator('#recent-section').screenshot({path:`${shots}/marquee-beta20-recent-${width}.png`,animations:'disabled',style:'#dashboard .masthead, #dashboard #page-nav { position: static !important; }'});
+    await expect(page.locator('#recent .poster-network-badge').first()).toHaveText('Netflix');
+    await expect(page.locator('#recent article').nth(2).locator('.poster-network-badge')).toHaveText('Netflix');
+    await expect(page.locator('#recent .streaming-caption')).toHaveCount(0);
+    await page.locator('#recent-section').screenshot({path:`${shots}/marquee-beta21-recent-${width}.png`,animations:'disabled',style:'#dashboard .masthead, #dashboard #page-nav { position: static !important; }'});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }
+});
+
+test.describe('Desktop sidebar never appears on mobile', () => {
+  test.use({ isMobile:true, hasTouch:true, viewport:{ width:390,height:700 } });
+  test('keeps mobile tabs and inline calendar even when touch viewport is wide', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('marquee:Demo viewer:preferences',JSON.stringify({ search:true, desktopSidebar:true, personalShelvesReset:true, shelvesDefaultsV3:true })));
+    await login(page);
+    for (const width of [390,1280]) {
+      await page.setViewportSize({ width,height:720 });
+      await expect(page.locator('#watch-service-sidebar')).toBeHidden();
+      await expect(page.getByRole('heading',{name:'Release calendar'})).toBeVisible();
+      await expect(page.locator('#page-nav')).toBeVisible();
+      await view(page,'home');
+      await expect(page.locator('#watch-service-sidebar')).toBeHidden();
+      await expect(page.locator('#library-services-section')).toBeHidden();
+      await view(page,'discover');
+    }
+  });
+});
+
+test('Library scan starts on first visit, refreshes on new titles and leaves the selected filter in place', async ({page}) => {
+  const makeItem = id => ({id:`movie-${id}`,tmdbId:id,type:'movie',title:`Title ${id}`,art:'signal'});
+  let items=[makeItem(1)], pages=0, keys=[];
+  await page.route('**/api/library-services?*',route=>{pages++;return route.fulfill({json:{items,next:null}});});
+  await page.route('**/api/streaming?*',route=>{
+    const batch=new URL(route.request().url()).searchParams.get('titles').split(','); keys.push(...batch);
+    return route.fulfill({json:{region:'US',titles:Object.fromEntries(batch.map(key=>[key,[{id:8,name:'Netflix'}]]))}});
+  });
+  await login(page);
+  await view(page,'home');
+  const filters=page.locator('#library-service-filters');
+  await expect(filters.getByRole('button',{name:'Netflix 1'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Rescan library'})).toBeEnabled();
+  await filters.getByRole('button',{name:'Netflix 1'}).click();
+  items=[makeItem(1),makeItem(2)];
+  await page.route('**/api/recent', route=>route.fulfill({json:{items:[]}}));
+  await page.evaluate(()=>loadRecent());
+  await page.route('**/api/recent', route=>route.fulfill({json:{items:[{id:'movie-2',title:'Title 2',poster:'signal'}]}}));
+  await page.evaluate(()=>loadRecent());
+  await expect(filters.getByRole('button',{name:'Netflix 2'})).toHaveAttribute('aria-pressed','true');
+  expect(keys).toEqual(['movie:1','movie:2']); expect(pages).toBe(2);
+  await page.evaluate(()=>{libraryAttemptedAt-=6*60000;maybeScanLibrary();});
+  await page.waitForTimeout(300);
+  expect(pages).toBe(2);
+  await expect(page.getByRole('button',{name:'Rescan library'})).toBeEnabled();
+});
+
+for (const width of [360,1440]) test(`one poster badge across shelves, rows and detail at ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:900});
+  await login(page);
+  const evidence = await page.evaluate(() => {
+    const provider={id:350,name:'Apple TV'}, card={id:123,tmdbId:123,mediaType:'tv',type:'tv',title:'A sample series',art:'north',poster:'north',watchedScope:'series',detail:{title:'A sample series',mediaType:'tv'}};
+    streamingCache.set('tv:123',{providers:[provider],network:'Other TV Network',until:Infinity});
+    streamingCache.set('movie:124',{providers:[{id:8,name:'Netflix'}],until:Infinity});
+    const selectors=['#popular-tv','#recommendations-content','#inTheaters-content','#search-results'];
+    for (const selector of selectors) document.querySelector(selector).innerHTML=resultCardHtml(selector==='#inTheaters-content'?{...card,id:124,mediaType:'movie'}:card,selector==='#search-results');
+    renderRecent([card]);
+    renderRequests([card]);
+    renderPersonalShelf('watchLater',[{...card,key:'library:tv:sample',libraryId:'sample'}]);
+    for (const kind of ['nextUp','continueWatching','watchNext','watchlist','topUnwatched','leavingSoon']) {
+      if (kind === 'watchNext') state.prefs.watchNextAnimation='mixed';
+      const item = kind === 'topUnwatched' ? {...card,id:'film',tmdbId:124,type:'movie',watchedScope:'movie',detail:{...card.detail,mediaType:'movie'}} : card;
+      renderPersonalShelf(kind,[item]);
+      selectors.push(`#${kind}-content`);
+    }
+    document.querySelector('#library-service-results').innerHTML=serviceBrowseCard({...card,providers:[provider]});
+    selectors.push('#recent','#requests','#watchLater-content','#library-service-results');
+    return Object.fromEntries(selectors.map(selector=>{const root=document.querySelector(selector);return [selector,[root.querySelectorAll('.poster-art .poster-network-badge').length,root.querySelectorAll('.streaming-caption').length]];}));
+  });
+  for (const [surface,counts] of Object.entries(evidence)) expect(counts,surface).toEqual([1,0]);
+  const calendar = page.locator('#calendar .entry').first();
+  await expect(calendar.locator('.poster-art,.poster-network-badge,.streaming-caption')).toHaveCount(0);
+  await page.evaluate(()=>{showDetail({title:'Sample film',mediaType:'movie',mediaId:124,poster:'/art/signal.svg'});});
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Netflix');
+  await page.getByRole('button',{name:'Close episode details'}).click();
+  await page.evaluate(()=>{showDetail({title:'Sample series',mediaType:'tv',mediaId:123,network:'Other TV Network',poster:'/art/north.svg'});});
+  await expect(page.locator('#episode-service-badge .poster-network-badge')).toHaveText('Apple TV');
+  await expect(page.locator('#episode-network')).toHaveText('Network · Other TV Network');
+  await page.locator('#episode-detail').screenshot({path:`${shots}/marquee-beta21-detail-${width}.png`,animations:'disabled'});
+});
+
+test('Jellyfin services show top fifteen plus All titles and expand without resetting the selected filter', async ({page}) => {
+  await login(page);
+  await view(page,'home');
+  await page.evaluate(()=>{
+    libraryItemsById.set('film',{id:'film',title:'One title',type:'movie',art:'signal',providers:Array.from({length:21},(_,i)=>({id:i+1,name:`Service ${String(i+1).padStart(2,'0')}`}))});
+    renderLibraryServices();
+  });
+  const filters=page.locator('#library-service-filters');
+  await expect(filters.getByRole('button')).toHaveCount(16);
+  const toggle=page.locator('#library-service-expand');
+  await expect(toggle).toHaveText('Show 6 more services');
+  await toggle.click();
+  await expect(filters.getByRole('button')).toHaveCount(22);
+  await filters.getByRole('button',{name:'Service 21 1'}).click();
+  await expect(page.locator('#library-service-results .poster-card')).toHaveCount(1);
+  await toggle.click();
+  await expect(filters.getByRole('button')).toHaveCount(16);
+  await expect(page.locator('#library-service-results .poster-card')).toHaveCount(1);
+  await toggle.click();
+  await expect(filters.getByRole('button',{name:'Service 21 1'})).toHaveAttribute('aria-pressed','true');
+});
+
+
+test('service filter chips stay off phone-width and touch layouts', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await login(page);
+  await view(page,'home');
+  await page.evaluate(()=>{
+    libraryItemsById.set('film',{id:'film',title:'One title',type:'movie',art:'signal',providers:Array.from({length:21},(_,i)=>({id:i+1,name:`Service ${i}`}))});
+    renderLibraryServices();
+  });
+  await expect(page.locator('#library-service-filters')).toBeHidden();
+  await expect(page.locator('#library-service-expand')).toBeHidden();
+  await expect(page.locator('#library-services-section')).toBeHidden();
 });

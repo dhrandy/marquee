@@ -29,6 +29,10 @@ export function cleanDisplayPreferences(value) {
     if (![0, 1, 2, 5].includes(value.liveShelfMinutes)) return null;
     clean.liveShelfMinutes = value.liveShelfMinutes;
   }
+  if (value.libraryScanHours !== undefined) {
+    if (![0, 6, 12, 24].includes(value.libraryScanHours)) return null;
+    clean.libraryScanHours = value.libraryScanHours;
+  }
   if (value.lastView !== undefined) {
     if (!["month", "week", "day", "agenda", "list"].includes(value.lastView)) return null;
     clean.lastView = value.lastView;

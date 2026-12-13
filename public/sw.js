@@ -1,4 +1,4 @@
-const VERSION = "marquee-v8";
+const VERSION = "marquee-v9";
 const SHELL = [
   "/",
   "/style.css",

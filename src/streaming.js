@@ -24,16 +24,18 @@ const providerFamilies = [
   [1899, "HBO Max", /^(?:hbo max|max)(?: with ads| amazon channel)?$/i],
   [8, "Netflix", /^netflix(?: standard with ads| with ads)?$/i],
   [337, "Disney+", /^disney(?:\s*\+| plus)(?: with ads)?$/i],
-  [15, "Hulu", /^hulu(?: with ads)?$/i],
+  [15, "Hulu", /^hulu(?: with ads| no ads)?$/i],
+  [386, "Peacock", /^peacock(?: premium(?: plus)?)?$/i],
+  [257, "fuboTV", /^fubo(?:tv)?(?: elite| pro| premier)?$/i],
   [283, "Crunchyroll", /^crunchyroll(?: amazon channel)?$/i],
   [
     531,
     "Paramount+",
-    /^paramount(?:\s*\+| plus)(?: essential| with showtime| apple tv channel| amazon channel| roku premium channel)?$/i,
+    /^paramount(?:\s*\+| plus)(?: essential| premium| with showtime| apple tv channel| amazon channel| roku premium channel)?$/i,
   ],
 ];
 function providerFamily(item) {
-  const name = item.name.trim();
+  const name = item.name.trim().replace(/\s+/g, " ");
   const known = providerFamilies.find(([, , matches]) => matches.test(name));
   return known ? { id: known[0], name: known[1] } : { id: item.id, name };
 }
