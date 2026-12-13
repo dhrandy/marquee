@@ -1727,8 +1727,10 @@ body { padding-top:var(--safe-top); }
 #watchLater-section { scroll-margin-top: 108px; }
 @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
   #dashboard main.has-watch-service-sidebar { position: relative; padding-left: 258px; }
-  #watch-service-sidebar:not([hidden]) { position: absolute; inset: 30px auto 18px 36px; width: 192px; }
-  #watch-service-sidebar-inner { position: sticky; top: calc(110px + var(--safe-top)); padding: 13px 10px 8px; max-height: calc(100dvh - 135px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  /* Static sidebar: it flows with the page instead of scrolling on its own. */
+  #watch-service-sidebar:not([hidden]) { float: left; width: 192px; margin-left: -222px; }
+  #watch-service-sidebar-inner { padding: 13px 10px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  #dashboard main.has-watch-service-sidebar > footer { clear: both; }
   #watch-service-sidebar h2 { margin: 0 0 10px; padding: 0 4px; font-size: 15px; font-weight: 600; }
   #watch-service-sidebar .watch-service-filters { flex-direction: column; gap: 4px; }
   #watch-service-sidebar .watch-service-filters button { justify-content: space-between; width: 100%; min-height: 34px; }
