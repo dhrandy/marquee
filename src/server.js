@@ -1,3 +1,4 @@
+import { createStreamingLookup, streamingKeys, STREAMING_REGION } from "./streaming.js";
 import {watchLaterSnapshot, updateWatchLater} from "./watch-later.js";
 import { networkMatches, networkShows } from "./networks.js";
 import { inTheaters } from "./in-theaters.js";
@@ -606,18 +607,49 @@ app.post("/api/section-order", requireUser, async (req, res) => {
     res.json({ order });
   } catch { res.status(500).json({ error: "Could not save section order. Check the settings volume is writable." }); }
 });
-app.get("/api/watch-later", requireUser, async (req,res) => {
-  const items = (savedSettings.watchLaterByUser?.[personalKey(req.user)] || []).filter(item=>item.libraryId).map(item=>({...item,key:`library:${item.type}:${item.libraryId}`}));
-  const libraryIds=items.map(item=>item.libraryId).filter(Boolean);
-  const accessible=new Map();
-  if(libraryIds.length && !demo) {
-    try {const params=new URLSearchParams({UserId:req.user.id,Ids:libraryIds.join(","),Recursive:"true",Fields:"ProviderIds",Limit:String(libraryIds.length)});const data=await upstream(process.env.JELLYFIN_URL,`/Items?${params}`,{headers:jellyfinHeaders(req.user.token,req.user.deviceId)});for(const item of data.Items || [])if(["Movie","Series"].includes(item.Type) && !item.IsMissing && !item.IsPlaceHolder && item.LocationType !== "Virtual")accessible.set(item.Id,item.ImageTags?.Primary || false);}
-    catch {return res.status(502).json({error:"Could not verify saved Jellyfin titles. Your Watchlist is unchanged."});}
+const streamingLookup = createStreamingLookup();
+app.get("/api/streaming", requireUser, async (req, res) => {
+  const keys = req.query.titles === undefined ? [] : streamingKeys(req.query.titles);
+  const library = req.query.library === undefined ? [] : typeof req.query.library === "string" ? req.query.library.split(",") : null;
+  if (!keys || !library || (!keys.length && !library.length) || keys.length + library.length > 20 || library.some(id => !/^[A-Za-z0-9-]{1,100}$/.test(id)))
+    return res.status(400).json({ error: "Choose up to 20 movie or TV titles." });
+  const config = { base: process.env.SEERR_URL, apiKey: process.env.SEERR_API_KEY };
+  const resolved = new Map();
+  if (!demo && library.length && config.base && config.apiKey) {
+    try {
+      const params = new URLSearchParams({ UserId: req.user.id, Ids: library.join(","), Recursive: "true", Fields: "ProviderIds", Limit: String(library.length) });
+      const data = await upstream(process.env.JELLYFIN_URL, `/Items?${params}`, { headers: jellyfinHeaders(req.user.token, req.user.deviceId) });
+      for (const item of data.Items || []) {
+        if (!library.includes(item.Id) || item.IsMissing || item.IsPlaceHolder || item.LocationType === "Virtual") continue;
+        const type = item.Type === "Movie" ? "movie" : item.Type === "Series" ? "tv" : null, id = Number(item.ProviderIds?.Tmdb);
+        if (type && Number.isSafeInteger(id) && id > 0 && id < 1e9) resolved.set(item.Id, `${type}:${id}`);
+      }
+    } catch { /* Failed identity verification means unknown metadata, not unavailable. */ }
   }
-  // The saved snapshot's image flag froze when the title was starred; posters
-  // arrive and change on Jellyfin afterwards, so take the flag fresh on every load.
-  const visible=items.filter(item=>demo || accessible.has(item.libraryId)).map(item=>{if(demo)return item;{const tag=accessible.get(item.libraryId);allowImage(req.user.state, item.libraryId, tag || null);return {...item,image:tag !== false,imageTag:tag || null,link:jellyfinLink(item.libraryId)};}});
-  res.json({items:visible});
+  const requests = [...keys.map(key => [key, key]), ...[...new Set(library)].map(id => [`library:${id}`, resolved.get(id)])];
+  // Return only public subscription metadata, not Seerr request or Jellyfin library data.
+  const entries = await Promise.all(requests.map(async ([label, key]) => [label, demo || !key ? null : await streamingLookup.find(key, config)]));
+  res.json({ region: STREAMING_REGION, titles: Object.fromEntries(entries) });
+});
+app.get("/api/watch-later", requireUser, async (req, res) => {
+  const items = (savedSettings.watchLaterByUser?.[personalKey(req.user)] || []).filter(item => item.libraryId).map(item => ({ ...item, key: `library:${item.type}:${item.libraryId}` }));
+  if (demo || !items.length) return res.json({ items });
+  try {
+    const accessible = new Map();
+    for (let i = 0; i < items.length; i += 100) {
+      const params = new URLSearchParams({ UserId: req.user.id, Ids: items.slice(i, i + 100).map(item => item.libraryId).join(","), Recursive: "true", Fields: "ProviderIds", Limit: "100" });
+      const data = await upstream(process.env.JELLYFIN_URL, `/Items?${params}`, { headers: jellyfinHeaders(req.user.token, req.user.deviceId) });
+      for (const item of data.Items || []) if (["Movie", "Series"].includes(item.Type) && !item.IsMissing && !item.IsPlaceHolder && item.LocationType !== "Virtual") accessible.set(item.Id, item);
+    }
+    const visible = items.filter(item => accessible.has(item.libraryId)).map(item => {
+      const fresh = accessible.get(item.libraryId);
+      const imageTag = fresh.ImageTags?.Primary || null;
+      const tmdb = Number(fresh.ProviderIds?.Tmdb);
+      allowImage(req.user.state, item.libraryId, imageTag);
+      return { ...item, tmdbId: Number.isSafeInteger(tmdb) && tmdb > 0 ? tmdb : null, image: Boolean(imageTag), imageTag, link: jellyfinLink(item.libraryId) };
+    });
+    res.json({ items: visible });
+  } catch { res.status(502).json({ error: "Could not verify saved Jellyfin titles. Your Watchlist is unchanged." }); }
 });
 app.post("/api/watch-later", requireUser, async (req,res) => {
   const {key,saved} = req.body;

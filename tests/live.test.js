@@ -96,7 +96,7 @@ const service = http.createServer(async (req, res) => {
       res.writeHead(403);
       return res.end("{}");
     }
-    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").map(Id=>({Id,Type:"Series",...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
+    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").filter(Id=>Id!=="stream-fixture" || user==="alice").map(Id=>({Id,Type:Id==="stream-fixture"?"Movie":"Series",...(Id==="stream-fixture"?{ProviderIds:{Tmdb:"9001"}}:{}),...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
     if (url.searchParams.get("SortBy") === "PremiereDate,SortName") {
       assert.equal(url.searchParams.get("IncludeItemTypes"),"Movie");assert.equal(url.searchParams.get("IsPlayed"),"false");assert.equal(url.searchParams.get("MinCommunityRating"),"7");assert.equal(url.searchParams.get("SortOrder"),"Descending");
       const movie=(n,extra={})=>({Id:`top-${user}-${n}`,Name:`Top ${n}`,Type:"Movie",CommunityRating:8,UserData:{Played:false},...extra});
@@ -455,6 +455,7 @@ const service = http.createServer(async (req, res) => {
     assert.equal(req.headers["x-api-key"], "seerr-mock");
     return res.end(
       JSON.stringify({
+        id:9001, watchProviders:[{iso_3166_1:"US",flatrate:[{id:8,name:"Netflix"}],buy:[{id:99,name:"Rent store"}]},{iso_3166_1:"GB",flatrate:[{id:16,name:"Outside US"}]}],
         mediaInfo:{status:2,requests:[{requestedBy:{id:1,displayName:"Alex Sample"}},{requestedBy:{id:1,displayName:"Alex Sample"}},{requestedBy:{id:2,username:"Morgan Example"}}]},title: "Requested Film",
         relatedVideos: [
           { type: "Teaser", site: "YouTube", key: "M7lc1UVf-VE" },
@@ -1347,6 +1348,21 @@ try {
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "In theaters needs a TMDB API key in the server settings." });
   });
+  await test("streaming API requires sign-in and returns only bounded subscription metadata", async () => {
+    assert.equal((await fetch(`${base}/api/streaming?titles=movie:9001`)).status,401);
+    const cookie = (await signin("alice")).headers.get("set-cookie");
+    const get = query => fetch(`${base}/api/streaming?${query}`, { headers: { Cookie:cookie } });
+    assert.equal((await get("titles=person:7")).status,400);
+    const before = calls.filter(c=>c.path === "/api/v1/movie/9001").length;
+    const body = await (await get("titles=movie:9001,movie:9001,tv:9003&library=stream-fixture,series-alice")).json();
+    assert.deepEqual(body, {region:"US",titles:{"movie:9001":[{id:8,name:"Netflix"}],"tv:9003":null,"library:stream-fixture":[{id:8,name:"Netflix"}],"library:series-alice":null}});
+    await get("titles=movie:9001");
+    const bob = (await signin("bob")).headers.get("set-cookie");
+    const denied = await (await fetch(`${base}/api/streaming?library=stream-fixture`, { headers: { Cookie:bob } })).json();
+    assert.deepEqual(denied.titles, {"library:stream-fixture":null});
+    assert.equal(calls.filter(c=>c.path === "/api/v1/movie/9001").length,before+1);
+  });
+
   await test("personal shelves, watchlist and synced display preferences stay account scoped", async () => {
     const alice = (await signin("alice")).headers.get("set-cookie");
     const bob = (await signin("bob")).headers.get("set-cookie");

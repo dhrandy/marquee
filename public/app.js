@@ -33,6 +33,7 @@ const defaults = {
   libraryStats: true, kidsMoviesLibrary: "", kidsShowsLibrary: "",
   colorblind: false,
   jellyfinLink: true,
+  desktopSidebar: true,
   popularCollapsed: false,
   defaultView: "auto",
   watchlist: true, watchLater: true, watchLaterCollapsed: false, topUnwatched: true, topUnwatchedCollapsed: false, continueWatching: true, nextUp: true, watchNext: true,
@@ -97,6 +98,7 @@ function resetAccountState() {
   all("dialog[open]").forEach(dialog => dialog.close());
   for (const selector of ["#recent", "#calendar", "#network-matches", "#search-results", "#requests", "#recommendations-content", "#inTheaters-content", "#popular-movies", "#popular-tv", "#notify-show-list", "#notify-show-results"]) $(selector)?.replaceChildren();
   all(".personal-section .poster-row").forEach(row => row.replaceChildren());
+  resetStreaming();
 }
 async function api(path, options = {}) {
   const generation = accountGeneration;
@@ -239,6 +241,8 @@ function applyDashboardPage() {
   $("#tab-order").value = state.prefs.firstTab || "discover";
   all("button[data-page]").forEach(button => { if (button.dataset.page === dashboardPage) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
   placeSearchBar();
+  placeWatchServicePanel();
+  if (home) scheduleWatchServices();
 }
 $("#poster-size").addEventListener("change", event => { state.prefs.posterSize = event.target.value; persist(); });
 $("#tab-order").addEventListener("change", event => { state.prefs.firstTab = event.target.value; persist(); applyDashboardPage(); });
@@ -358,6 +362,7 @@ function applyPrefs() {
     if (section) section.hidden = !state.prefs[key] || shelfIsEmpty(key);
     const content = $(`#${key}-content`);
     if (content) content.hidden = Boolean(state.prefs[`${key}Collapsed`]);
+    if (key === "watchLater" && $("#watch-service-panel")) $("#watch-service-panel").hidden = Boolean(state.prefs.watchLaterCollapsed);
     const collapse = $(`[data-collapse="${key}"]`);
     if (collapse) {
       collapse.setAttribute("aria-expanded", !state.prefs[`${key}Collapsed`]);
@@ -390,6 +395,7 @@ function buildSettings() {
     watchNext: "What to watch next - unwatched on Jellyfin",
     recent: "Recently added",
     calendar: "Release calendar",
+    desktopSidebar: "Desktop sidebar (Watchlist services and episode calendar)",
     search: "Search and requests",
     requests: "Request status list",
     popular: "Top 10 movies and TV",
@@ -423,6 +429,7 @@ function buildSettings() {
         }).catch(report);
       if (el.dataset.pref === "recommendations" && el.checked) loadRecommendations();
       if (el.dataset.pref === "recent" && el.checked) loadRecent();
+      if (el.dataset.pref === "calendar" && el.checked) loadCalendar();
       if (el.dataset.pref === "popular" && el.checked) loadPopular();
       if (el.dataset.pref === "inTheaters" && el.checked) loadInTheaters();
       if (el.dataset.pref === "requests" && el.checked) loadRequests();
@@ -616,7 +623,7 @@ function updateShelfHtml(container, html) {
   if (previousMarkup?.html === html && previousMarkup.first === container.firstChild) return;
   const template = document.createElement("template");
   template.innerHTML = html;
-  const key = node => node.nodeType === 1 ? node.querySelector("img")?.getAttribute("src") : null;
+  const key = node => node.nodeType === 1 ? node.dataset.cardKey || node.querySelector("img")?.getAttribute("src") : null;
   const oldCards = new Map();
   for (const child of container.children) {
     const source = key(child);
@@ -650,6 +657,7 @@ function updateShelfHtml(container, html) {
   }
   while (container.childNodes.length > desired.length) container.lastChild.remove();
   shelfMarkup.set(container, { html, first: container.firstChild });
+  if (container.id !== "watchLater-content") observeStreaming(container);
 }
 function renderRecent(items) {
   updateShelfHtml($("#recent"), items.length
@@ -659,7 +667,7 @@ function renderRecent(items) {
             const time = `<time ${!state.prefs.addedDates ? "hidden" : ""}>${item.added ? escape(new Date(item.added).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : "Added date not provided"}</time>`;
             const title = `<h3>${escape(item.title)}</h3>`;
             const head = `<button class="poster-link recent-detail" data-recent-index="${items.indexOf(item)}" aria-label="Details for ${escape(item.title)}">${art}${title}</button>`;
-            return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}${head}${time}<p>${escape(libraryShelfMetadata(item))}</p>${ratingHtml(item.rating)}</article>`;
+            return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}${head}${time}<p>${escape(libraryShelfMetadata(item))}</p>${posterStreamingSlot(item, true)}${ratingHtml(item.rating)}</article>`;
           })
           .join("")
       : '<p class="empty">No recent titles in your Jellyfin library.</p>');
@@ -706,7 +714,7 @@ function scheduleShelfRefresh() {
 }
 async function autoRefreshShelves() {
   if (shelfRefreshBusy || (!shelfRefreshInterval() && !liveShelfInterval()) || !safeShelfRefresh()) return;
-  const keys = ["recent", "continueWatching", "nextUp", "watchNext", "watchLater", "topUnwatched", "leavingSoon", "requests", "calendar", "libraryStats", "inTheaters"].filter(key => (key === "libraryStats" ? dashboardPage === "home" : pageSections[dashboardPage].includes(key)) && state.prefs[key] && intervalFor(key) && Date.now() - (shelfLastLoaded[key] || 0) >= intervalFor(key) * 60000);
+  const keys = ["recent", "continueWatching", "nextUp", "watchNext", "watchLater", "topUnwatched", "leavingSoon", "requests", "calendar", "libraryStats", "inTheaters"].filter(key => (key === "libraryStats" ? dashboardPage === "home" : key === "calendar" && !$("#sidebar-calendar").hidden || pageSections[dashboardPage].includes(key)) && state.prefs[key] && intervalFor(key) && Date.now() - (shelfLastLoaded[key] || 0) >= intervalFor(key) * 60000);
   if (!keys.length) return;
   shelfRefreshBusy = true;
   try {
@@ -730,6 +738,7 @@ $("#recent").addEventListener("click", (event) => {
     subtitle: item.subtitle,
     mediaType: item.type,
     ...item.detail,
+    streamingProviders: streamingEntry(posterStreamingKey(item, true))?.providers,
     poster: item.image
       ? jellyfinImageUrl(item.id, item.imageTag)
       : `/art/${item.art || "placeholder"}.svg`,
@@ -773,7 +782,10 @@ async function loadCalendar({ quiet = false } = {}) {
   const request = ++calendarRequest;
   const { start, end } = period();
   $("#refresh").disabled = true;
-  if (!quiet) $("#calendar").innerHTML = '<p class="empty">Loading calendar…</p>';
+  if (!quiet) {
+    $("#calendar").innerHTML = '<p class="empty">Loading calendar…</p>';
+    $("#sidebar-calendar-events").textContent = "Loading calendar…";
+  }
   try {
     const data = await api(
       `/api/calendar?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`,
@@ -791,9 +803,10 @@ async function loadCalendar({ quiet = false } = {}) {
       `Refreshed ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   } catch (error) {
     if (quiet) { $("#shelf-refresh-status").textContent = "Refresh unavailable. Keeping the last loaded calendar."; }
-    else if (request === calendarRequest)
-      $("#calendar").innerHTML =
-        `<p class="empty">${escape(error.message)}</p>`;
+    else if (request === calendarRequest) {
+      $("#calendar").innerHTML = `<p class="empty">${escape(error.message)}</p>`;
+      $("#sidebar-calendar-events").textContent = "Calendar could not be loaded.";
+    }
   } finally {
     if (request === calendarRequest) $("#refresh").disabled = false;
   }
@@ -922,6 +935,7 @@ async function loadMissingFacts(event) {
     if (request !== factsRequest || !$("#episode-detail").open || currentDetail !== event) return;
     if (typeof data.trailer === "string" || data.trailer === null) { event.trailer = data.trailer; event.trailers = Array.isArray(data.trailers) ? data.trailers.filter((k) => typeof k === "string") : []; setDetailTrailer(event); if (trailerTapPending === event) { trailerTapPending = null; if (state.prefs.trailers && typeof event.trailer === "string") toggleTrailerPlayer(event); else showTrailerSearchLink(); } }
     if (["movie", "tv"].includes(data.mediaType) && Number.isSafeInteger(data.mediaId)) { event.mediaType = data.mediaType; event.mediaId = data.mediaId; if (!event.favoriteId) Object.assign(event, { favoriteId: data.favoriteId, favorite: data.favorite }); setDetailSave(event); }
+    setDetailStreaming(event);
     if(data.watchKey) {event.watchKey=data.watchKey;setDetailStar(event);}
     if (data.network) { event.network = data.network; setDetailNetwork(event); }
     if (typeof data.updatedAt === "string") { event.updatedAt = data.updatedAt; setDetailUpdated(event); }
@@ -1158,6 +1172,12 @@ function showTrailerSearchLink() {
   box.replaceChildren(link);
   box.hidden = false;
 }
+function setDetailStreaming(event) {
+  const streaming = $("#episode-streaming");
+  const providers = event.streamingProviders || streamingEntry(streamingTitleKey({ tmdbId: event.mediaId, mediaType: event.mediaType }))?.providers;
+  streaming.textContent = providers?.length ? `US subscriptions: ${providers.map(provider => provider.name).join(", ")} · JustWatch` : "";
+  streaming.hidden = !streaming.textContent;
+}
 function showDetail(event) {
   currentDetail = event;
   trailerTapPending = null;
@@ -1198,6 +1218,7 @@ function showDetail(event) {
     : "Content rating";
   // Desktop shows genres and the meta line under the overview; phones keep them in the body.
   setDetailNetwork(event);
+  setDetailStreaming(event);
   const metaParts = [
     event.mediaType === "tv" ? null : event.network,
     event.runtime ? `${event.runtime} min` : null,
@@ -1316,9 +1337,44 @@ $("#episode-trailer").addEventListener("click", (event) => {
   toggleTrailerPlayer(currentDetail);
 });
 $("#episode-detail").addEventListener("close", destroyTrailerPlayer);
+function renderSidebarCalendar(events, start, end) {
+  const list = $("#sidebar-calendar-events");
+  const groups = new Map();
+  const today = midnight(new Date());
+  const first = today >= start && today < end ? today : start;
+  for (const event of events) {
+    const date = new Date(event.date);
+    if (event.type !== "tv" || !Number.isFinite(date.valueOf()) || date < first || date >= end) continue;
+    const key = dayKey(date);
+    if (!groups.has(key)) {
+      if (groups.size >= 4) break;
+      groups.set(key, { date, events: [] });
+    }
+    const group = groups.get(key);
+    if (group.events.length < 3) group.events.push(event);
+  }
+  const format = { weekday:"short", month:"short", day:"numeric" };
+  const range = `${first.toLocaleDateString([], {month:"short",day:"numeric"})} to ${addDays(end,-1).toLocaleDateString([], {month:"short",day:"numeric"})}`;
+  const header = `<p class="sidebar-calendar-range">${escape(range)}</p>`;
+  const markup = header + ([...groups.values()].map(({date,events}) => `<div class="sidebar-calendar-day"><h3>${escape(isToday(date) ? "Today" : date.toLocaleDateString([],format))}</h3>${events.map(event=>`<button type="button" data-sidebar-event="${escape(event.id)}"><span>${escape(event.title)}</span>${event.subtitle ? `<small>${escape(event.subtitle)}</small>` : ""}</button>`).join("")}</div>`).join("") || '<p class="sidebar-calendar-empty">No episodes in this period.</p>');
+  if (list.innerHTML !== markup) list.innerHTML = markup;
+}
+$("#sidebar-calendar-events").addEventListener("click", event => {
+  const episode = event.target.closest("[data-sidebar-event]");
+  if (episode) openEpisode(episode.dataset.sidebarEvent);
+});
+$("#sidebar-calendar-full").addEventListener("click", () => {
+  dashboardPage = "discover";
+  applyDashboardPage();
+  const calendar = $("#calendar-section");
+  calendar.scrollIntoView({ block:"start" });
+  $("#calendar-title").setAttribute("tabindex", "-1");
+  $("#calendar-title").focus({ preventScroll: true });
+});
 function renderCalendar() {
   const { start, end } = period();
   const events = visibleEvents();
+  renderSidebarCalendar(events, start, end);
   const grouped = new Map();
   for (const event of events) {
     const key = dayKey(new Date(event.date));
@@ -1385,7 +1441,7 @@ function resultCardHtml(r, includeContentRating = false) {
     : state.requestAccess[r.mediaType]
       ? `<button class="request-btn${shelf ? " poster-request" : ""}"${shelf ? ` aria-label="Request ${escape(r.title)}" title="Request ${escape(r.title)}"` : ""} data-request data-media-type="${r.mediaType}" data-media-id="${r.id}" data-title="${escape(r.title)}">${shelf ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' : "Request"}</button>`
       : `<span class="request-unavailable">${escape(state.requestAccess.reason || state.requestAccess[`${r.mediaType}Reason`] || "Requests disabled in Seerr")}</span>`;
-  return `<article class="result-card" data-availability="${Number.isInteger(r.availability) ? r.availability : ""}"><div class="poster-art" role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.id}" aria-label="Details for ${escape(r.title)}"><img src="${r.poster ? (r.poster.startsWith("/") ? `/api/seerr/image?path=${encodeURIComponent(r.poster)}` : `/art/${encodeURIComponent(r.poster)}.svg`) : "/art/placeholder.svg"}" alt="" loading="lazy">${statusBadgeHtml(r)}${watchedBadgeHtml(r)}</div>${starHtml(r.watchKey,r.title)}${shelf && action.startsWith("<button") ? action : ""}${shelf ? '<div class="result-caption"><div class="caption-copy">' : ""}<h3>${escape(r.title)}</h3><p class="result-meta">${[shelf && r.streamer ? r.streamer : r.mediaType === "movie" ? "Movie" : "TV", r.year, shelf ? r.contentRating : null].filter(Boolean).map(escape).join(" · ")}${includeContentRating ? `<span class="row-cert row-cert-pending" aria-hidden="true"></span>` : ""}</p>${shelf ? `</div><div class="caption-baseline" aria-hidden="true"><span class="caption-title-space"></span><span class="caption-meta-space">${[r.streamer || (r.mediaType === "movie" ? "Movie" : "TV"), r.year, r.contentRating].filter(Boolean).map(escape).join(" · ")}</span></div></div>` : ""}${ratingHtml(r.rating)}${r.overview ? `<p class="result-overview">${escape(r.overview)}</p>` : ""}${shelf ? "" : `<div class="result-action">${action}</div>`}</article>`;
+  return `<article class="result-card" data-availability="${Number.isInteger(r.availability) ? r.availability : ""}"><div class="poster-art" role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.id}" aria-label="Details for ${escape(r.title)}"><img src="${r.poster ? (r.poster.startsWith("/") ? `/api/seerr/image?path=${encodeURIComponent(r.poster)}` : `/art/${encodeURIComponent(r.poster)}.svg`) : "/art/placeholder.svg"}" alt="" loading="lazy">${statusBadgeHtml(r)}${watchedBadgeHtml(r)}</div>${starHtml(r.watchKey,r.title)}${shelf && action.startsWith("<button") ? action : ""}${shelf ? '<div class="result-caption"><div class="caption-copy">' : ""}<h3>${escape(r.title)}</h3><p class="result-meta">${[shelf && r.streamer ? r.streamer : r.mediaType === "movie" ? "Movie" : "TV", r.year, shelf ? r.contentRating : null].filter(Boolean).map(escape).join(" · ")}${includeContentRating ? `<span class="row-cert row-cert-pending" aria-hidden="true"></span>` : ""}</p>${shelf ? `</div><div class="caption-baseline" aria-hidden="true"><span class="caption-title-space"></span><span class="caption-meta-space">${[r.streamer || (r.mediaType === "movie" ? "Movie" : "TV"), r.year, r.contentRating].filter(Boolean).map(escape).join(" · ")}</span></div></div>` : ""}${posterStreamingSlot({ tmdbId: r.id, mediaType: r.mediaType })}${ratingHtml(r.rating)}${r.overview ? `<p class="result-overview">${escape(r.overview)}</p>` : ""}${shelf ? "" : `<div class="result-action">${action}</div>`}</article>`;
 }
 function renderSearch(results) {
   updateShelfHtml($("#search-results"), results.length
@@ -1456,6 +1512,7 @@ async function openMediaDetail(card, status, fromInTheaters = false) {
       const availability = card.closest(".result-card")?.dataset.availability;
       detail.availability = availability ? Number(availability) : null;
     }
+    detail.streamingProviders = streamingEntry(streamingTitleKey({ tmdbId: Number(card.dataset.detailId), mediaType: card.dataset.detailType }))?.providers;
     showDetail(detail);
   } catch (error) {
     status.textContent = error.message;
@@ -1550,11 +1607,12 @@ function renderRequests(requests) {
     ? requests
         .map((r) => {
           const [label, cls] = requestStatus(r);
-          return `<div class="request-row"${Number.isInteger(r.tmdbId) && r.tmdbId > 0 ? ` role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.tmdbId}" aria-label="Details for ${escape(r.title)}"` : ""}>${requestThumbHtml(r)}<span class="status-dot ${cls}"></span>${starHtml(r.watchKey,r.title)}<div class="grow"><strong>${escape(r.title)}</strong><small>${r.mediaType === "movie" ? "Movie" : "TV"} · by ${escape(r.requestedBy || "Unknown requester")}${r.createdAt ? ` · requested ${escape(new Date(r.createdAt).toLocaleDateString([], { month: "short", day: "numeric" }))}` : ""}</small></div><span class="request-status-label">${label}</span></div>`;
+          return `<div class="request-row"${Number.isInteger(r.tmdbId) && r.tmdbId > 0 ? ` role="button" tabindex="0" data-detail-type="${r.mediaType}" data-detail-id="${r.tmdbId}" aria-label="Details for ${escape(r.title)}"` : ""}>${requestThumbHtml(r)}<span class="status-dot ${cls}"></span>${starHtml(r.watchKey,r.title)}<div class="grow"><strong>${escape(r.title)}</strong><small>${r.mediaType === "movie" ? "Movie" : "TV"} · by ${escape(r.requestedBy || "Unknown requester")}${r.createdAt ? ` · requested ${escape(new Date(r.createdAt).toLocaleDateString([], { month: "short", day: "numeric" }))}` : ""}</small>${posterStreamingSlot(r)}</div><span class="request-status-label">${label}</span></div>`;
         })
         .join("")
     : '<p class="empty">No requests yet.</p>';
   fixBrokenPosters();
+  observeStreaming($("#requests"));
 }
 let lastRequests = null, requestsVersion = 0;
 async function loadRequests({ quiet = false } = {}) {
@@ -2104,6 +2162,7 @@ function buildPersonalShelfSections() {
   if (!$("#watchlist-section")) {
     $("#personal-shelves").innerHTML = Object.entries(personalLabels).map(([key, label]) => `<section id="${key}-section" class="personal-section" hidden><div class="section-heading"><div><h2>${label}</h2>${key === "watchNext" ? `<div class="watch-next-filters" aria-label="What to watch next filters"><button type="button" data-watch-next-filter="watchNextAnimation"></button><button type="button" data-watch-next-filter="watchNextType"></button></div>` : ""}</div><button class="personal-collapse" data-collapse="${key}" aria-controls="${key}-content" aria-expanded="true" aria-label="Collapse ${label}" title="Collapse ${label}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7 5 5 5-5" /></svg></button></div><div id="${key}-content" class="poster-row"></div></section>`).join("");
   }
+  if (!$("#watch-service-panel")) $("#watchLater-content").insertAdjacentHTML("beforebegin", '<div id="watch-service-panel" aria-label="Watchlist by streaming service"><div id="watch-service-filters" class="watch-service-filters" role="group" aria-label="Filter by US subscription service"></div><p id="watch-service-note" class="watch-service-note" aria-live="polite"></p></div>');
   applyPrefs();
 }
 async function loadPersonalShelves() {
@@ -2125,10 +2184,15 @@ async function loadPersonalShelf(key, { quiet = false, seq = personalLoad } = {}
     if(key === "watchLater") { watchLaterKeys = new Set(items.map(item=>item.key)); refreshStars(); }
     if (hideWhenEmpty.includes(key)) $(`#${key}-section`).hidden = !state.prefs[key] || !items.length;
     const previous = key === "watchlist" ? state.watchlistItems : state.personalItems[key];
-    if (JSON.stringify(previous) === JSON.stringify(items) && $(`#${key}-content .poster-card`)) { retryBrokenPosters(`#${key}-content`); return; }
+    if (JSON.stringify(previous) === JSON.stringify(items) && $(`#${key}-content .poster-card`)) {
+      retryBrokenPosters(`#${key}-content`);
+      if (key === "watchLater") scheduleWatchServices();
+      return;
+    }
     if (key === "watchlist") state.watchlistItems = items;
     else state.personalItems[key] = items;
     replaceShelfContent($(`#${key}-content`), () => renderPersonalShelf(key, items));
+    if (key === "watchLater") { placeWatchServicePanel(); scheduleWatchServices(); }
   } catch (error) {
     if (quiet) { $("#shelf-refresh-status").textContent = "Refresh unavailable. Keeping the last loaded shelves."; return; }
     updateShelfHtml($(`#${key}-content`), `<p class="empty">${escape(error.message)}</p>`);
@@ -2163,13 +2227,189 @@ let watchLaterKeys = new Set();
 function starHtml(key,title) {return key ? `<button class="watch-star ${watchLaterKeys.has(key) ? "starred" : ""}" data-watch-key="${escape(key)}" aria-pressed="${watchLaterKeys.has(key)}" aria-label="${watchLaterKeys.has(key) ? "Remove from" : "Add to"} Watchlist: ${escape(title)}" title="${watchLaterKeys.has(key) ? "Remove from" : "Add to"} Watchlist">${starIcon}</button>` : "";}
 function refreshStars() { for(const button of all('[data-watch-key]')) {const saved=watchLaterKeys.has(button.dataset.watchKey);button.classList.toggle("starred",saved);button.setAttribute("aria-pressed",String(saved));button.title=`${saved ? "Remove from" : "Add to"} Watchlist`;button.setAttribute("aria-label",button.title);} }
 function setDetailStar(event) {const button=$('#episode-star');button.innerHTML=starIcon;button.hidden=!event.watchKey;button.dataset.watchKey=event.watchKey || '';refreshStars();}
+const desktopWatchServices = matchMedia("(min-width: 1200px)");
+desktopWatchServices.addEventListener("change", placeWatchServicePanel);
+function placeWatchServicePanel() {
+  const sidebar = $("#watch-service-sidebar"), panel = $("#watch-service-panel"), row = $("#watchLater-content");
+  if (!sidebar || !panel || !row) return;
+  const desktop = desktopWatchServices.matches && state.prefs.desktopSidebar;
+  const services = desktop && dashboardPage === "home" && state.prefs.watchLater && !state.prefs.watchLaterCollapsed && Boolean(state.personalItems.watchLater?.length);
+  const calendar = desktop && state.prefs.calendar;
+  $("#sidebar-services").hidden = !services;
+  $("#sidebar-calendar").hidden = !calendar;
+  sidebar.hidden = !services && !calendar;
+  $("#dashboard main").classList.toggle("has-watch-service-sidebar", services || calendar);
+  if (services && panel.parentElement !== $("#sidebar-services")) $("#sidebar-services").append(panel);
+  else if (!services && panel.nextElementSibling !== row) row.before(panel);
+}
+const streamingCache = new Map();
+const streamingTtl = 86400000;
+let watchService = null, watchServiceWork = null;
+function resetStreaming() {
+  streamingCache.clear();
+  pendingPosterSlots.clear();
+  clearTimeout(posterTimer); posterTimer = null;
+  streamingObserver?.disconnect();
+  watchService = null;
+  watchServiceWork = null;
+  $("#watch-service-filters")?.replaceChildren();
+  placeWatchServicePanel();
+  $("#sidebar-calendar-events").replaceChildren();
+  if ($("#watch-service-note")) $("#watch-service-note").textContent = "";
+}
+function streamingTitleKey(item) {
+  const id = item.tmdbId;
+  const type = item.type || item.mediaType || item.detail?.mediaType;
+  return Number.isSafeInteger(id) && id > 0 && id < 1e9 && ["tv", "movie"].includes(type) ? `${type}:${id}` : null;
+}
+function streamingEntry(key) {
+  const entry = streamingCache.get(key);
+  return entry && entry.until > Date.now() ? entry : undefined;
+}
+async function fetchStreaming(keys, generation) {
+  const batch = [...new Set(keys)].filter(key => key && !streamingEntry(key));
+  if (!batch.length) return;
+  const pending = { until: Infinity };
+  for (const key of batch) streamingCache.set(key, pending);
+  let titles;
+  const params = new URLSearchParams();
+  const catalog = batch.filter(key => !key.startsWith("library:"));
+  const library = batch.filter(key => key.startsWith("library:")).map(key => key.slice(8));
+  if (catalog.length) params.set("titles", catalog.join(","));
+  if (library.length) params.set("library", library.join(","));
+  try { ({ titles } = await api(`/api/streaming?${params}`)); }
+  catch { /* An error is unknown, never unavailability. */ }
+  if (generation !== accountGeneration) return;
+  for (const key of batch) {
+    const providers = Array.isArray(titles?.[key]) ? titles[key] : null;
+    streamingCache.set(key, { providers, until: Date.now() + (providers === null ? 60000 : streamingTtl) });
+  }
+  while (streamingCache.size > 1200) streamingCache.delete(streamingCache.keys().next().value);
+  if (pendingPosterSlots.size) fillPosterSlots();
+  if (dashboardPage === "home" && state.personalItems.watchLater?.length) renderWatchServices(state.personalItems.watchLater);
+}
+function scheduleWatchServices() {
+  if (dashboardPage !== "home" || !state.prefs.watchLater || state.prefs.watchLaterCollapsed || watchServiceWork) return;
+  const items = state.personalItems.watchLater;
+  if (!items?.length) return;
+  const keys = [...new Set(items.map(streamingTitleKey).filter(Boolean))].filter(key => !streamingEntry(key));
+  if (!keys.length) return;
+  const generation = accountGeneration;
+  const work = Promise.resolve().then(async () => {
+    for (let i = 0; i < keys.length; i += 20) {
+      if (generation !== accountGeneration || dashboardPage !== "home" || !state.prefs.watchLater || state.prefs.watchLaterCollapsed) break;
+      await fetchStreaming(keys.slice(i, i + 20), generation);
+
+    }
+  }).finally(() => {
+    if (watchServiceWork === work) {
+      watchServiceWork = null;
+      scheduleWatchServices();
+    }
+  });
+  watchServiceWork = work;
+}
+function streamingCaption(providers) {
+  if (!providers?.length) return "";
+  const suffix = providers.length > 1 ? `<span aria-hidden="true">+${providers.length - 1}</span>` : "";
+  const label = escape(`US subscriptions (JustWatch): ${providers.map(provider => provider.name).join(", ")}`);
+  return `<p class="streaming-caption" title="${label}" aria-label="${label}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H3zM7 17h6"/></svg><span>${escape(providers[0].name)}</span>${suffix}</p>`;
+}
+function posterStreamingKey(item, library) {
+  // Recent/continue-watching can represent episodes. Resolve through the series
+  // library ID instead of accidentally treating an episode TMDB ID as a show.
+  const title = library && ["episode", "season"].includes(item.watchedScope) ? null : streamingTitleKey(item);
+  return title || (library && /^[A-Za-z0-9-]{1,100}$/.test(item.id || "") ? `library:${item.id}` : null);
+}
+function posterStreamingSlot(item, library = false) {
+  const key = posterStreamingKey(item, library);
+  return key ? `<div class="poster-streaming-slot" data-streaming-key="${key}">${streamingCaption(streamingEntry(key)?.providers)}</div>` : "";
+}
+const pendingPosterSlots = new Set();
+let posterTimer = null, posterLoading = false;
+const streamingObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    streamingObserver.unobserve(entry.target);
+    pendingPosterSlots.add(entry.target);
+  }
+  fillPosterSlots();
+}, { rootMargin: "80px" });
+function observeStreaming(container) {
+  if (state.demo || !streamingObserver) return;
+  for (const slot of container.querySelectorAll("[data-streaming-key]")) {
+    if (streamingEntry(slot.dataset.streamingKey)?.providers === undefined) streamingObserver.observe(slot);
+    else streamingObserver.unobserve(slot);
+  }
+}
+function fillPosterSlots() {
+  for (const slot of pendingPosterSlots) {
+    if (!slot.isConnected) { pendingPosterSlots.delete(slot); continue; }
+    const entry = streamingEntry(slot.dataset.streamingKey);
+    if (entry?.providers === undefined) continue;
+    slot.innerHTML = streamingCaption(entry.providers);
+    pendingPosterSlots.delete(slot);
+  }
+  if (posterTimer || posterLoading || !pendingPosterSlots.size) return;
+  posterTimer = setTimeout(async () => {
+    posterTimer = null;
+    const keys = [...new Set([...pendingPosterSlots].filter(slot => slot.isConnected).map(slot => slot.dataset.streamingKey))].filter(key => !streamingEntry(key)).slice(0, 20);
+    if (!keys.length) return;
+    posterLoading = true;
+    try { await fetchStreaming(keys, accountGeneration); }
+    finally { posterLoading = false; fillPosterSlots(); }
+  }, 120);
+}
+function renderWatchServices(items) {
+  const filters = $("#watch-service-filters"), note = $("#watch-service-note"), row = $("#watchLater-content");
+  if (!filters || !note || !row) return;
+  const ranked = new Map();
+  let unknown = 0, pending = 0;
+  const entries = items.map((item, index) => {
+    const key = streamingTitleKey(item), entry = streamingEntry(key);
+    const providers = entry?.providers;
+    if (key && providers === undefined) pending++;
+    else if (!providers) unknown++;
+    for (const provider of providers || []) {
+      if (!ranked.has(provider.id)) ranked.set(provider.id, { ...provider, count: 0 });
+      ranked.get(provider.id).count++;
+    }
+    return { item, index, providers };
+  });
+  if (watchService !== null && !ranked.has(watchService) && !pending) watchService = null;
+  const services = [...ranked.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const focus = document.activeElement?.closest("#watch-service-filters button")?.dataset.watchService;
+  const buttons = [ { id: "all", name: "All titles", count: items.length }, ...services ];
+  const markup = items.length ? buttons.map(service => `<button type="button" data-watch-service="${Number.isSafeInteger(service.id) ? service.id : "all"}" aria-pressed="${(watchService ?? "all") === service.id}"><span>${escape(service.name)}</span><strong>${service.count}</strong></button>`).join("") : "";
+  if (filters.innerHTML !== markup) {
+    filters.innerHTML = markup;
+    if (focus) [...filters.children].find(button => button.dataset.watchService === focus)?.focus({ preventScroll: true });
+  }
+  const message = !items.length ? "" : [`US subscriptions · Data from JustWatch`, pending ? `Checking ${pending} ${pending === 1 ? "title" : "titles"}…` : "", unknown ? `${unknown} without provider data` : "", !pending && !unknown && !services.length ? "No subscription listings found" : ""].filter(Boolean).join(" · ");
+  if (note.textContent !== message) note.textContent = message;
+  const shown = entries.filter(({ providers }) => watchService === null || providers?.some(provider => provider.id === watchService));
+  updateShelfHtml(row, shown.length ? shown.map(({ item, index, providers }) => {
+    const image = item.libraryId && item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : item.poster ? `/api/seerr/image?path=${encodeURIComponent(item.poster)}` : `/art/${item.art || "placeholder"}.svg`;
+    return `<article class="poster-card watch-later-card" data-card-key="${escape(item.key)}"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${escape(image)}" alt="" loading="lazy"></div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type === "movie" ? "Movie" : "TV", item.year].filter(Boolean).join(" · "))}</p>${streamingCaption(providers)}</article>`;
+  }).join("") : `<p class="empty">${items.length ? "Checking this service…" : "Star a movie or show on Jellyfin to save it for later. Separate from Jellyfin Favorites."}</p>`);
+  fixBrokenPosters();
+}
+document.addEventListener("click", event => {
+  const button = event.target.closest("[data-watch-service]");
+  if (!button) return;
+  const inSidebar = Boolean(button.closest("#watch-service-sidebar"));
+  watchService = button.dataset.watchService === "all" ? null : Number(button.dataset.watchService);
+  renderWatchServices(state.personalItems.watchLater || []);
+  $("#watchLater-content").scrollLeft = 0;
+  if (inSidebar) $("#watchLater-section").scrollIntoView({ block: "start" });
+});
 function renderPersonalShelf(key, items) {
-  if(key === "watchLater") {updateShelfHtml($('#watchLater-content'), items.length ? items.map((item,index)=>`<article class="poster-card watch-later-card"><button class="poster-link" data-watch-later-index="${index}"><div class="poster-art"><img src="${item.libraryId && item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : item.poster ? `/api/seerr/image?path=${encodeURIComponent(item.poster)}` : `/art/${escape(item.art || 'placeholder')}.svg`}" alt="" loading="lazy"></div><h3>${escape(item.title)}</h3></button>${starHtml(item.key,item.title)}<p>${escape([item.type==='movie'?'Movie':'TV',item.year].filter(Boolean).join(' · '))}</p></article>`).join('') : '<p class="empty">Star a movie or show on Jellyfin to save it for later. Separate from Jellyfin Favorites.</p>');return;}
+  if (key === "watchLater") { renderWatchServices(items); return; }
 
   updateShelfHtml($(`#${key}-content`), items.length ? items.map((item, index) => {
     if (key === "watchNext" && !matchesWatchNextMode(item)) return "";
     const poster = item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`;
-    return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}<button class="poster-link" data-personal="${key}" data-index="${index}"><div class="poster-art"><img src="${escape(poster || "/art/placeholder.svg")}" alt="" loading="lazy">${watchedBadgeHtml(item)}${key === "continueWatching" ? `<progress class="poster-progress" max="100" value="${Math.min(100, Math.max(0, Number(item.progress) || 0))}" aria-label="${escape(item.title)} watch progress"></progress>` : ""}</div><h3>${escape(item.title)}</h3></button><p>${escape(libraryShelfMetadata(item))}</p>${key === "leavingSoon" ? `<p class="leaving-date">${escape(leavingLabel(item))}</p>` : ""}${key === "continueWatching" ? `<p>${item.remaining ? `${item.remaining} min left` : "In progress"}</p>` : ""}${key === "watchlist" ? `<button class="watchlist-remove" data-remove-id="${escape(item.favoriteId)}" aria-label="Remove ${escape(item.title)} from Jellyfin favorites" title="Remove from Jellyfin favorites" aria-pressed="true">${heartIcon}</button>` : ""}</article>`;
+    return `<article class="poster-card watch-later-card">${starHtml(item.watchKey,item.title)}<button class="poster-link" data-personal="${key}" data-index="${index}"><div class="poster-art"><img src="${escape(poster || "/art/placeholder.svg")}" alt="" loading="lazy">${watchedBadgeHtml(item)}${key === "continueWatching" ? `<progress class="poster-progress" max="100" value="${Math.min(100, Math.max(0, Number(item.progress) || 0))}" aria-label="${escape(item.title)} watch progress"></progress>` : ""}</div><h3>${escape(item.title)}</h3></button><p>${escape(libraryShelfMetadata(item))}</p>${key === "leavingSoon" ? `<p class="leaving-date">${escape(leavingLabel(item))}</p>` : ""}${key === "continueWatching" ? `<p>${item.remaining ? `${item.remaining} min left` : "In progress"}</p>` : ""}${posterStreamingSlot(item, true)}${key === "watchlist" ? `<button class="watchlist-remove" data-remove-id="${escape(item.favoriteId)}" aria-label="Remove ${escape(item.title)} from Jellyfin favorites" title="Remove from Jellyfin favorites" aria-pressed="true">${heartIcon}</button>` : ""}</article>`;
   }).join("") : `<p class="empty">${key === "watchNext" ? "No unwatched library picks right now." : key === "topUnwatched" ? "No unwatched movies rated 7 or higher right now." : key === "leavingSoon" ? "No eligible scheduled departures in your Jellyfin library." : key === "watchlist" ? "Your Jellyfin movie and series favorites appear here. Use the heart in a title's popout to add one." : key === "continueWatching" ? "Nothing in progress. Start watching in Jellyfin and it appears here." : "No next episodes yet. Your Jellyfin viewing history fills this shelf."}</p>`);
   if (key === "watchNext" && !$(`#${key}-content .poster-card`)) updateShelfHtml($(`#${key}-content`), '<p class="empty">No picks in this batch match your filters.</p>');
   fixBrokenPosters();
@@ -2188,7 +2428,7 @@ $("#episode-save").addEventListener("click", async () => {
 });
 $("#dashboard main").addEventListener("click", async event => {
   const savedTitle = event.target.closest('[data-watch-later-index]');
-  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
+  if(savedTitle) {const item=state.personalItems.watchLater[Number(savedTitle.dataset.watchLaterIndex)];showDetail({...item.detail,streamingProviders:streamingEntry(streamingTitleKey(item))?.providers,watchKey:item.key,playLink:item.link,poster:item.image ? jellyfinImageUrl(item.libraryId, item.imageTag) : `/art/${item.art}.svg`,factsUrl:item.libraryUnavailable ? null : `/api/library/${encodeURIComponent(item.libraryId)}/facts`});return;}
   const filter = event.target.closest("[data-watch-next-filter]");
   if (filter) {
     const key = filter.dataset.watchNextFilter, modes = watchNextModes[key];
@@ -2202,7 +2442,7 @@ $("#dashboard main").addEventListener("click", async event => {
   const button = event.target.closest("[data-personal]");
   if (!button) return;
   const key = button.dataset.personal, item = (key === "watchlist" ? state.watchlistItems : state.personalItems[key])[Number(button.dataset.index)];
-  { showDetail({ title: item.title, subtitle: item.subtitle, mediaType: item.detail?.mediaType || (item.watchedScope === "movie" ? "movie" : "tv"), ...item.detail, watchKey:item.watchKey, favoriteId: item.favoriteId, favorite: item.favorite, watched: item.watched, watchedScope: item.watchedScope, poster: item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`, backdrop: item.backdropId ? jellyfinImageUrl(item.backdropId, item.backdropTag, "Backdrop") : null, playLink: item.link, availability: 5, factsUrl: `/api/library/${encodeURIComponent(item.id)}/facts` }); setDetailPlay(key === "continueWatching"); }
+  { showDetail({ title: item.title, subtitle: item.subtitle, mediaType: item.detail?.mediaType || (item.watchedScope === "movie" ? "movie" : "tv"), ...item.detail, streamingProviders:streamingEntry(posterStreamingKey(item, true))?.providers, watchKey:item.watchKey, favoriteId: item.favoriteId, favorite: item.favorite, watched: item.watched, watchedScope: item.watchedScope, poster: item.image ? jellyfinImageUrl(item.id, item.imageTag) : `/art/${item.art || "placeholder"}.svg`, backdrop: item.backdropId ? jellyfinImageUrl(item.backdropId, item.backdropTag, "Backdrop") : null, playLink: item.link, availability: 5, factsUrl: `/api/library/${encodeURIComponent(item.id)}/facts` }); setDetailPlay(key === "continueWatching"); }
 });
 
 function buildIconGuide() {

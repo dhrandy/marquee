@@ -1,7 +1,7 @@
 // Only display preferences can be synced. Device location and API credentials never can.
 export const displayPreferenceDefaults = {
   recent: true, calendar: true, legend: true, addedDates: true,
-  shelfNavigation: true, search: true, hideUnmonitored: false,
+  desktopSidebar: true, shelfNavigation: true, search: true, hideUnmonitored: false,
   inTheaters: true, requests: true, requestedBy: true, libraryStats: true, kidsMoviesLibrary: "", kidsShowsLibrary: "", popular: true, ratings: true, jellyfinLink: true,
   firstTab: "discover", popularCollapsed: false, defaultView: "auto", watchlist: true, watchLater: true, watchLaterCollapsed: false, topUnwatched: true, topUnwatchedCollapsed: false,
   leavingSoon: true, leavingSoonCollapsed: false, recommendations: true, myRequests: false, shelvesDefaultsV3: false, personalShelvesReset: false, continueWatching: true, nextUp: true, watchNext: true, watchlistCollapsed: false,
