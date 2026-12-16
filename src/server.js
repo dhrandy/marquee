@@ -1,4 +1,4 @@
-import { createStreamingLookup, streamingKeys, STREAMING_REGION } from "./streaming.js";
+import { createStreamingLookup, streamingKeys, STREAMING_REGION, verifiedLibraryTvOutlet } from "./streaming.js";
 import {watchLaterSnapshot, updateWatchLater} from "./watch-later.js";
 import { networkMatches, networkShows } from "./networks.js";
 import { inTheaters } from "./in-theaters.js";
@@ -615,20 +615,25 @@ app.get("/api/streaming", requireUser, async (req, res) => {
     return res.status(400).json({ error: "Choose up to 20 movie or TV titles." });
   const config = { base: process.env.SEERR_URL, apiKey: process.env.SEERR_API_KEY };
   const resolved = new Map();
-  if (!demo && library.length && config.base && config.apiKey) {
+  if (!demo && library.length) {
     try {
       const params = new URLSearchParams({ UserId: req.user.id, Ids: library.join(","), Recursive: "true", Fields: "ProviderIds", Limit: String(library.length) });
       const data = await upstream(process.env.JELLYFIN_URL, `/Items?${params}`, { headers: jellyfinHeaders(req.user.token, req.user.deviceId) });
       for (const item of data.Items || []) {
         if (!library.includes(item.Id) || item.IsMissing || item.IsPlaceHolder || item.LocationType === "Virtual") continue;
         const type = item.Type === "Movie" ? "movie" : item.Type === "Series" ? "tv" : null, id = Number(item.ProviderIds?.Tmdb);
-        if (type && Number.isSafeInteger(id) && id > 0 && id < 1e9) resolved.set(item.Id, `${type}:${id}`);
+        if (!type) continue;
+        const key = Number.isSafeInteger(id) && id > 0 && id < 1e9 ? `${type}:${id}` : null;
+        resolved.set(item.Id, {key, outlet:type === "tv" ? verifiedLibraryTvOutlet(item.ProviderIds) : null});
       }
     } catch { /* Failed identity verification means unknown metadata, not unavailable. */ }
   }
-  const requests = [...keys.map(key => [key, key]), ...[...new Set(library)].map(id => [`library:${id}`, resolved.get(id)])];
-  // Return only public subscription metadata, not Seerr request or Jellyfin library data.
-  const entries = await Promise.all(requests.map(async ([label, key]) => [label, demo || !key ? null : await streamingLookup.find(key, config)]));
+  const requests = [...keys.map(key => [key, {key}]), ...[...new Set(library)].map(id => [`library:${id}`, resolved.get(id)])];
+  // Return only public metadata; use recorded IDs from viewer-visible series, never title guesses.
+  const entries = await Promise.all(requests.map(async ([label, match]) => {
+    const data = !demo && match?.key ? await streamingLookup.find(match.key, config) : null;
+    return [label, { providers:data?.providers ?? null, network:match?.outlet || data?.network || null }];
+  }));
   res.json({ region: STREAMING_REGION, titles: Object.fromEntries(entries.map(([label, data]) => [label, data?.providers ?? null])), networks: Object.fromEntries(entries.flatMap(([label, data]) => data?.network ? [[label, data.network]] : [])) });
 });
 app.get("/api/library-services", requireUser, async (req, res) => {

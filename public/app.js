@@ -1175,7 +1175,7 @@ function showTrailerSearchLink() {
   box.hidden = false;
 }
 function setDetailStreaming(event) {
-  const key = streamingTitleKey({tmdbId:event.mediaId,mediaType:event.mediaType}) || event.streamingKey;
+  const key = (event.mediaType === "tv" && event.streamingKey?.startsWith("library:") ? event.streamingKey : null) || streamingTitleKey({tmdbId:event.mediaId,mediaType:event.mediaType}) || event.streamingKey;
   const cached = streamingEntry(key);
   const type = event.mediaType;
   const providers = event.streamingProviders ?? cached?.providers;
@@ -2323,7 +2323,8 @@ function posterStreamingKey(item, library) {
   // library ID instead of accidentally treating an episode TMDB ID as a show.
   const title = library && ["episode", "season"].includes(item.watchedScope) ? null : streamingTitleKey(item);
   const id = item.libraryId || item.id;
-  return title || (library && /^[A-Za-z0-9-]{1,100}$/.test(id || "") ? `library:${id}` : null);
+  const parent = library && /^[A-Za-z0-9-]{1,100}$/.test(id || "") ? `library:${id}` : null;
+  return (posterMediaType(item) === "tv" && parent) || title || parent;
 }
 function posterMediaType(item) {
   const type = item.detail?.mediaType || item.mediaType || item.type;
@@ -2436,6 +2437,9 @@ function maybeScanLibrary(newTitle = false) {
   if (document.hidden || libraryBrowseScan?.running) return;
   if (libraryRefreshPending || (!libraryScannedAt && dashboardPage === "home" && Date.now() - libraryAttemptedAt >= 5 * 60000)) scanLibraryServices();
 }
+function libraryServiceLookupKey(item) {
+  return item.type === "tv" ? posterStreamingKey(item, true) : streamingTitleKey(item);
+}
 async function scanLibraryServices() {
   if (libraryBrowseScan?.running) return;
   const generation = accountGeneration;
@@ -2457,14 +2461,14 @@ async function scanLibraryServices() {
         nextIndex.set(item.id,item);
       }
       if (initial) renderLibraryServices();
-      const keys = [...new Set(items.filter(item=>item.providers===undefined).map(streamingTitleKey).filter(Boolean))];
+      const keys = [...new Set(items.filter(item=>item.providers===undefined).map(libraryServiceLookupKey).filter(Boolean))];
       for (let offset=0; offset<keys.length; offset+=20) {
         const batch = keys.slice(offset,offset+20);
         await Promise.all([fetchStreaming(batch,generation), ...batch.map(key=>streamingEntry(key)?.done)]);
         if (generation !== accountGeneration) return;
         for (const item of items) {
           if (item.providers !== undefined) continue;
-          const key = streamingTitleKey(item);
+          const key = libraryServiceLookupKey(item);
           const entry = streamingEntry(key);
           if (!key || entry?.providers !== undefined) Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null, providersAt:Date.now()});
         }
@@ -2472,7 +2476,7 @@ async function scanLibraryServices() {
         await new Promise(resolve=>setTimeout(resolve, 250));
       }
       for (const item of items) if (item.providers === undefined) {
-        const entry = streamingEntry(streamingTitleKey(item));
+        const entry = streamingEntry(libraryServiceLookupKey(item));
         Object.assign(item,{providers:entry?.providers ?? null, network:entry?.network ?? null, providersAt:Date.now()});
       }
       if (next !== null && (!Number.isSafeInteger(next) || next <= start)) throw new Error("Library pagination did not advance.");

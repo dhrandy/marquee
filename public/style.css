@@ -1747,9 +1747,22 @@ body { padding-top:var(--safe-top); }
 .sidebar-calendar-day button span, .sidebar-calendar-day button small { display: block; overflow-wrap: anywhere; }
 .sidebar-calendar-day button small { color: var(--muted); font-size: 10px; margin-top: 2px; }
 /* Original TV network, separate from streaming service captions. */
-.poster-network-badge { position: absolute; top: 5px; right: 5px; max-width: calc(100% - 42px); padding: 3px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid #ffffff48; border-radius: 5px; background: #171827ed; color: #f2ecff; font-size: 10px; font-weight: 650; line-height: 1.15; pointer-events: none; }
+.poster-network-badge { position: absolute; top: 5px; right: 5px; max-width: calc(100% - var(--poster-badge-clearance, 12px)); padding: 3px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid #ffffff48; border-radius: 5px; background: #171827ed; color: #f2ecff; font-size: 10px; font-weight: 650; line-height: 1.15; pointer-events: none; }
 .poster-network-slot { position: absolute; inset: 0; pointer-events: none; }
-.poster-art:has(.poster-status) .poster-network-badge, .result-card:has(.poster-request) .poster-network-badge, .poster-card:has(.watchlist-remove) .poster-network-badge { top: 37px; }
+/* Keep the top-right default. A right-corner control moves the badge to center. */
+.poster-card:has(.watch-star), .result-card:has(.watch-star) { --poster-badge-clearance: 46px; }
+.poster-art:has(.poster-status) .poster-network-badge,
+.result-card:has(.poster-request) .poster-network-badge,
+.poster-card:has(.watchlist-remove) .poster-network-badge,
+.episode-poster-wrap:has(.poster-status) .poster-network-badge {
+  left: 50%; right: auto; transform: translateX(-50%); max-width: calc(100% - 86px);
+}
+.poster-network-slot { container: poster-badge / inline-size; }
+@container poster-badge (width < 114px) {
+  .poster-art:has(.poster-status) .poster-network-badge,
+  .result-card:has(.poster-request) .poster-network-badge,
+  .poster-card:has(.watchlist-remove) .poster-network-badge { top: 42px; max-width: calc(100% - 12px); }
+}
 /* Recent titles line up even when their captions wrap or metadata is absent. */
 #recent .recent-card .poster-link h3 { margin: 8px 0 4px; height: 2.7em; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 #recent .recent-card time:not([hidden]) { display: block; margin: 0 0 3px; height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1785,8 +1798,8 @@ body { padding-top:var(--safe-top); }
 .search-results .result-card .poster-status { position: absolute; top: 3px; right: 3px; }
 .search-results .poster-status, .search-results .watched-badge { transform: scale(.7); transform-origin: top right; }
 .search-results .poster-network-badge, .request-thumb .poster-network-badge { top: 2px; right: 2px; max-width: calc(100% - 4px); padding: 2px; font-size: 8px; }
-.search-results .poster-art:has(.poster-status) .poster-network-badge { top: 22px; }
+.search-results .poster-art:has(.poster-status) .poster-network-badge { top: 22px; right: auto; max-width: calc(100% - 4px); }
 
-.episode-poster-wrap:has(.poster-status) .poster-network-badge { top: 35px; }
+.episode-poster-wrap:has(.poster-status) .poster-network-badge { top: 35px; max-width: calc(100% - 12px); }
 #library-service-expand:not([hidden]) { display: block; margin: 7px 0 0; font-size: 12px; }
 #sidebar-services #library-service-expand:not([hidden]) { width: 100%; text-align: left; }

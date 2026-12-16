@@ -72,7 +72,18 @@ const verifiedOriginalOutlets = new Map([
   [3670, "Fox"], // Cops (1989)
   [342072, "Netflix"], // Monster (2022), anthology
   [286801, "Netflix"], // Monster: The Ed Gein Story (2025)
+  [113988, "Netflix"], // Monster: The Jeffrey Dahmer Story (2022)
+  [132983, "Netflix"], // Octonauts: Above & Beyond (2021)
 ]);
+const verifiedTvdbOutlets = new Map([
+  [389492, "Netflix"], // Monster anthology (not the anime)
+  [409173, "Netflix"], // Octonauts: Above & Beyond (not Octonauts)
+]);
+export function verifiedLibraryTvOutlet(ids) {
+  const tmdb = verifiedOriginalOutlets.get(Number(ids?.Tmdb));
+  const tvdb = verifiedTvdbOutlets.get(Number(ids?.Tvdb));
+  return tmdb && tvdb && tmdb !== tvdb ? null : tvdb || tmdb || null;
+}
 export function originalTvOutlet(data) {
   const verified = verifiedOriginalOutlets.get(data?.id);
   if (verified) return verified;
@@ -114,11 +125,15 @@ export function createStreamingLookup({
   }
   function find(key, { base, apiKey, region = STREAMING_REGION }) {
     const match = TITLE_KEY.exec(key);
-    if (!match || !base || !apiKey) return Promise.resolve(null);
+    if (!match) return Promise.resolve(null);
+    const known =
+      match[1] === "tv" ? verifiedOriginalOutlets.get(Number(match[2])) : null;
+    const fallback = known ? { providers: null, network: known } : null;
+    if (!base || !apiKey) return Promise.resolve(fallback);
     const cacheKey = JSON.stringify([base, apiKey, region, key]);
     const hit = cache.get(cacheKey);
     if (hit && hit.until > now()) return hit.result;
-    if (waiting.length >= 120) return Promise.resolve(null);
+    if (waiting.length >= 120) return Promise.resolve(fallback);
     if (cache.size >= 4096) {
       const oldest = [...cache].find(([, entry]) => entry.until !== Infinity);
       if (oldest) cache.delete(oldest[0]);
@@ -141,8 +156,8 @@ export function createStreamingLookup({
         },
       });
     }).then((result) => {
-      entry.until =
-        now() + (result?.providers == null && !result?.network ? MINUTE : DAY);
+      result ||= fallback;
+      entry.until = now() + (result?.providers == null ? MINUTE : DAY);
       return result;
     });
     cache.set(cacheKey, entry);

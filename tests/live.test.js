@@ -104,8 +104,8 @@ const service = http.createServer(async (req, res) => {
       res.writeHead(403);
       return res.end("{}");
     }
-    const outletFixtureIds = { "cops-parent": "3670", "monster-parent": "342072" };
-    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").filter(Id=>user==="alice" || (Id!=="stream-fixture" && !Object.hasOwn(outletFixtureIds,Id))).map(Id=>({Id,Type:Id==="stream-fixture"?"Movie":"Series",...(Id==="stream-fixture"?{ProviderIds:{Tmdb:"9001"}}:Object.hasOwn(outletFixtureIds,Id)?{ProviderIds:{Tmdb:outletFixtureIds[Id]}}:{}),...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
+    const outletFixtureIds = { "cops-parent": {Tmdb:"3670"}, "monster-parent": {Tmdb:"342072"}, "monster-tvdb": {Tvdb:"389492"}, "octonauts-tvdb": {Tvdb:"409173"}, "octonauts-tmdb":{Tmdb:"132983"} };
+    if (url.searchParams.has("Ids")) return res.end(JSON.stringify({Items:url.searchParams.get("Ids").split(",").filter(Id=>user==="alice" || (Id!=="stream-fixture" && !Object.hasOwn(outletFixtureIds,Id))).map(Id=>({Id,Type:Id==="stream-fixture"?"Movie":"Series",...(Id==="stream-fixture"?{ProviderIds:{Tmdb:"9001"}}:Object.hasOwn(outletFixtureIds,Id)?{ProviderIds:outletFixtureIds[Id]}:{}),...(watchLaterImageTags?{ImageTags:{Primary:"tag"}}:{})}))}));
     if (url.searchParams.get("SortBy") === "PremiereDate,SortName") {
       assert.equal(url.searchParams.get("IncludeItemTypes"),"Movie");assert.equal(url.searchParams.get("IsPlayed"),"false");assert.equal(url.searchParams.get("MinCommunityRating"),"7");assert.equal(url.searchParams.get("SortOrder"),"Descending");
       const movie=(n,extra={})=>({Id:`top-${user}-${n}`,Name:`Top ${n}`,Type:"Movie",CommunityRating:8,UserData:{Played:false},...extra});
@@ -1398,6 +1398,14 @@ try {
     const result = await fetch(`${base}/api/streaming?library=cops-parent,monster-parent`, {headers:{Cookie:cookie}});
     assert.equal(result.status,200);
     assert.deepEqual(await result.json(),{region:"US",titles:{"library:cops-parent":[{id:257,name:"fuboTV"}],"library:monster-parent":[{id:283,name:"Crunchyroll"}]},networks:{"library:cops-parent":"Fox","library:monster-parent":"Netflix"}});
+  });
+
+  await test("verified TVDB-only parents and Seerr failures still yield premiere outlets", async () => {
+    const query = `${base}/api/streaming?library=monster-tvdb,octonauts-tvdb,octonauts-tmdb`;
+    const get = async who => (await fetch(query,{headers:{Cookie:(await signin(who)).headers.get("set-cookie")}})).json();
+    const titles = {"library:monster-tvdb":null,"library:octonauts-tvdb":null,"library:octonauts-tmdb":null};
+    assert.deepEqual(await get("alice"),{region:"US",titles,networks:{"library:monster-tvdb":"Netflix","library:octonauts-tvdb":"Netflix","library:octonauts-tmdb":"Netflix"}});
+    assert.deepEqual(await get("bob"),{region:"US",titles,networks:{}});
   });
 
   await test("personal shelves, watchlist and synced display preferences stay account scoped", async () => {
